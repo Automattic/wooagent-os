@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Step2Store from './Step2Store';
 import { api, type Connection, type Store } from '../api/client';
 
@@ -142,5 +142,151 @@ describe('Step2Store — failed pairing', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// One act per second, so effects run between ticks as they do in a browser.
+async function advanceSeconds(seconds: number) {
+  for (let i = 0; i < seconds; i++) {
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+  }
+}
+
+function expiringStore(): Store {
+  return {
+    ...PAIRING_STORE,
+    expires_at: new Date(Date.now() + 3000).toISOString(),
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+describe('Step2Store — expired pairing code', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(api.stores, 'list').mockResolvedValue({ stores: [] });
+    vi.spyOn(api.stores, 'get').mockImplementation(async () => PAIRING_STORE);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('requests one new code while the request is pending', async () => {
+    const create = vi
+      .spyOn(api.stores, 'create')
+      .mockResolvedValueOnce(expiringStore())
+      .mockReturnValue(new Promise(() => {}));
+
+    renderStep();
+    await submitUrl();
+    await advanceSeconds(8);
+
+    // The submit, then a single regenerate.
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a new code that arrives after pairing failed', async () => {
+    const regen = deferred<Store>();
+    vi.spyOn(api.stores, 'create')
+      .mockResolvedValueOnce(expiringStore())
+      .mockReturnValue(regen.promise);
+
+    renderStep();
+    await submitUrl();
+    await advanceSeconds(4);
+    vi.mocked(api.stores.get).mockResolvedValue(
+      failedStore('operator_rejected'),
+    );
+    await advanceSeconds(2);
+    await act(async () => regen.resolve(pairingStore()));
+
+    expectRetryableForm(
+      "The pairing request was rejected in wp-admin. Try again if that wasn't intended.",
+    );
+  });
+
+  it('ignores a new code that arrives after the step is closed', async () => {
+    const regen = deferred<Store>();
+    vi.spyOn(api.stores, 'create')
+      .mockResolvedValueOnce(expiringStore())
+      .mockReturnValue(regen.promise);
+    const onPaired = vi.fn();
+
+    const { unmount } = render(
+      <Step2Store
+        connection={connection}
+        onPaired={onPaired}
+        onBack={() => {}}
+      />,
+    );
+    await submitUrl();
+    await advanceSeconds(4);
+    unmount();
+    await act(async () =>
+      regen.resolve({ ...PAIRING_STORE, status: 'paired' }),
+    );
+
+    expect(onPaired).not.toHaveBeenCalled();
+  });
+
+  it('returns to the form when the new code request fails', async () => {
+    const create = vi
+      .spyOn(api.stores, 'create')
+      .mockResolvedValueOnce(expiringStore())
+      .mockRejectedValue(new Error('daemon offline'));
+
+    renderStep();
+    await submitUrl();
+    await advanceSeconds(8);
+
+    expectRetryableForm('daemon offline');
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  // Resume a pending store, let the code and its one replacement both expire.
+  async function timeOutResumedPairing() {
+    vi.mocked(api.stores.list).mockResolvedValue({ stores: [expiringStore()] });
+    const create = vi
+      .spyOn(api.stores, 'create')
+      .mockImplementationOnce(async () => expiringStore());
+
+    await act(async () => {
+      renderStep();
+    });
+    await advanceSeconds(10);
+    expect(screen.getByText('Pairing took too long')).toBeInTheDocument();
+    return create;
+  }
+
+  async function clickGetNewCode() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Get new code' }));
+    });
+  }
+
+  it("asks for a new code with the store's URL after a reload", async () => {
+    const create = await timeOutResumedPairing();
+    create.mockResolvedValue(pairingStore());
+
+    await clickGetNewCode();
+
+    expect(create).toHaveBeenLastCalledWith(connection, 'https://shop.test');
+    expect(screen.getByText(/Expires in/)).toBeInTheDocument();
+  });
+
+  it('returns to the form when "Get new code" fails after a timeout', async () => {
+    const create = await timeOutResumedPairing();
+    create.mockRejectedValue(new Error('daemon offline'));
+
+    await clickGetNewCode();
+
+    expectRetryableForm('daemon offline');
   });
 });
