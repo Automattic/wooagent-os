@@ -331,7 +331,8 @@ function wooagent_product_permission_id( $input, string $key ): int {
 			return $id;
 		case 'product_variation':
 			$parent_id = (int) wp_get_post_parent_id( $id );
-			return $parent_id ? $parent_id : $id;
+			// A parent that no longer exists counts as none.
+			return $parent_id && 'product' === get_post_type( $parent_id ) ? $parent_id : $id;
 		default:
 			return 0;
 	}
@@ -442,7 +443,9 @@ function wooagent_products_list_execute( array $args ) {
 }
 
 function wooagent_products_get_execute( array $args ) {
-	$product = wc_get_product( (int) $args['id'] );
+	// An ID that is not a positive integer is not found.
+	$id      = (int) $args['id'];
+	$product = $id > 0 ? wc_get_product( $id ) : false;
 	if ( ! $product ) {
 		return new WP_Error( 'wooagent_product_not_found', __( 'Product not found.', 'wooagent-companion' ), array( 'status' => 404 ) );
 	}
@@ -530,7 +533,9 @@ function wooagent_products_get_execute( array $args ) {
 }
 
 function wooagent_products_variations_list_execute( array $args ) {
-	$parent = wc_get_product( (int) $args['product_id'] );
+	// An ID that is not a positive integer is not found.
+	$id     = (int) $args['product_id'];
+	$parent = $id > 0 ? wc_get_product( $id ) : false;
 	if ( ! $parent ) {
 		return new WP_Error( 'wooagent_product_not_found', __( 'Product not found.', 'wooagent-companion' ), array( 'status' => 404 ) );
 	}
@@ -634,7 +639,9 @@ function wooagent_products_list_categories_execute( array $args ) {
 }
 
 function wooagent_products_update_execute( array $args ) {
-	$product = wc_get_product( (int) $args['id'] );
+	// An ID that is not a positive integer is not found.
+	$id      = (int) $args['id'];
+	$product = $id > 0 ? wc_get_product( $id ) : false;
 	if ( ! $product ) {
 		return new WP_Error( 'wooagent_product_not_found', __( 'Product not found.', 'wooagent-companion' ), array( 'status' => 404 ) );
 	}

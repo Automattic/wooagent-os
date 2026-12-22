@@ -5,6 +5,25 @@ require_once WOOAGENT_TEST_ROOT . '/companion-plugin/includes/abilities-products
 require_once WOOAGENT_TEST_ROOT . '/companion-plugin/includes/abilities-orders.php';
 require_once WOOAGENT_TEST_ROOT . '/companion-plugin/includes/abilities-customers.php';
 
+/** What WooCommerce hands back for a negative ID: an empty product that save() would create. */
+final class WooAgent_Test_Blank_Product {
+	public static $saves = 0;
+
+	public function __call( $name, $args ) {
+		if ( 'save' === $name ) {
+			self::$saves++;
+		}
+		if ( 'is_type' === $name ) {
+			return false;
+		}
+		return '_ids' === substr( $name, -4 ) ? array() : null;
+	}
+}
+
+function wc_get_product( $id ) {
+	return $id < 0 ? new WooAgent_Test_Blank_Product() : false;
+}
+
 wooagent_companion_register_product_abilities();
 wooagent_companion_register_order_abilities();
 wooagent_companion_register_customer_abilities();
@@ -64,7 +83,7 @@ wooagent_test_run(
  *
  * Product 10 and its variation 11 are the vendor's. Product 20 and its
  * variation 21 are someone else's private product. Variation 31 has no parent,
- * 40 is a page and 999 does not exist.
+ * variation 32's parent is gone, 40 is a page and 999 does not exist.
  */
 function wooagent_test_sign_in( string $role ): void {
 	$GLOBALS['wooagent_test_posts'] = array(
@@ -73,6 +92,7 @@ function wooagent_test_sign_in( string $role ): void {
 		20 => array( 'type' => 'product' ),
 		21 => array( 'type' => 'product_variation', 'parent' => 20 ),
 		31 => array( 'type' => 'product_variation', 'parent' => 0 ),
+		32 => array( 'type' => 'product_variation', 'parent' => 999 ),
 		40 => array( 'type' => 'page' ),
 	);
 
@@ -102,7 +122,7 @@ function wooagent_test_sign_in( string $role ): void {
 		true
 	);
 
-	$every_product                        = array_fill_keys( array( 10, 11, 20, 21, 31 ), true );
+	$every_product                        = array_fill_keys( array( 10, 11, 20, 21, 31, 32 ), true );
 	$GLOBALS['wooagent_test_object_caps'] = array(
 		'edit_post' => $every_product,
 		'read_post' => $every_product,
@@ -140,6 +160,7 @@ wooagent_test_run(
 				array( $update, array( 'id' => 21 ), false ),
 				array( $update, array( 'id' => 20, 'sale_price' => '5' ), false ),
 				array( $update, array( 'id' => 31 ), false ),
+				array( $update, array( 'id' => 32 ), false ),
 				array( $update, array( 'id' => 40 ), true ),
 				array( $update, array( 'id' => 999 ), true ),
 			)
@@ -174,6 +195,7 @@ wooagent_test_run(
 				array( $get, array( 'id' => 20 ), false ),
 				array( $get, array( 'id' => 21 ), false ),
 				array( $get, array( 'id' => 31 ), false ),
+				array( $get, array( 'id' => 32 ), false ),
 				array( $get, array( 'id' => 40 ), true ),
 				array( $get, array( 'id' => 999 ), true ),
 				array( $variations, array( 'product_id' => 10 ), true ),
@@ -202,6 +224,7 @@ wooagent_test_run(
 		wooagent_test_expect_same( 10, wooagent_product_permission_id( array( 'id' => 10 ), 'id' ), 'A product resolves to itself.' );
 		wooagent_test_expect_same( 10, wooagent_product_permission_id( array( 'product_id' => 11 ), 'product_id' ), 'A variation resolves to its parent.' );
 		wooagent_test_expect_same( 31, wooagent_product_permission_id( array( 'id' => 31 ), 'id' ), 'A variation with no parent resolves to itself.' );
+		wooagent_test_expect_same( 32, wooagent_product_permission_id( array( 'id' => 32 ), 'id' ), 'A variation whose parent does not exist resolves to itself.' );
 		foreach ( array( null, 'text', array(), array( 'id' => 0 ), array( 'id' => 40 ), array( 'id' => 999 ) ) as $input ) {
 			wooagent_test_expect_same( 0, wooagent_product_permission_id( $input, 'id' ), 'No product must resolve to 0.' );
 		}
@@ -269,5 +292,26 @@ wooagent_test_run(
 		wooagent_test_expect_false( wooagent_test_allowed( $get, array() ), 'Without an ID only list_users applies.' );
 	}
 );
+
+foreach (
+	array(
+		'update'          => array( 'wooagent_products_update_execute', array( 'id' => 1e19, 'name' => 'Name' ) ),
+		'get'             => array( 'wooagent_products_get_execute', array( 'id' => 1e19 ) ),
+		'variations-list' => array( 'wooagent_products_variations_list_execute', array( 'product_id' => 1e19 ) ),
+	) as $ability => list( $execute, $args )
+) {
+	wooagent_test_run(
+		"products/{$ability} does not find an ID that is not a positive integer",
+		static function () use ( $execute, $args ): void {
+			WooAgent_Test_Blank_Product::$saves = 0;
+			$result                             = $execute( $args );
+
+			wooagent_test_expect_instance_of( 'WP_Error', $result, 'An error was expected.' );
+			wooagent_test_expect_same( 'wooagent_product_not_found', $result->get_error_code(), 'The error code must be the not-found one.' );
+			wooagent_test_expect_same( array( 'status' => 404 ), $result->get_error_data(), 'The status must be 404.' );
+			wooagent_test_expect_same( 0, WooAgent_Test_Blank_Product::$saves, 'Nothing must be saved.' );
+		}
+	);
+}
 
 wooagent_test_finish();
