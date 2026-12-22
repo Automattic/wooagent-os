@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -201,8 +202,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Run serves on the given address until ctx is cancelled. It returns the first
-// error from ListenAndServe (other than http.ErrServerClosed, which is folded
+// Serve serves on ln until ctx is cancelled, and closes ln. It returns the first
+// error from http.Server.Serve (other than http.ErrServerClosed, which is folded
 // into nil) or the context error if shutdown times out.
 //
 // Timeouts: ReadHeaderTimeout caps the slow-loris read budget; ReadTimeout
@@ -211,9 +212,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // emission (Ask is a streaming SSE endpoint, so this is generous);
 // IdleTimeout closes keep-alive connections that are otherwise free for
 // attackers to hold open.
-func Run(ctx context.Context, addr string, h http.Handler) error {
+func Serve(ctx context.Context, ln net.Listener, h http.Handler) error {
 	srv := &http.Server{
-		Addr:              addr,
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
@@ -222,7 +222,7 @@ func Run(ctx context.Context, addr string, h http.Handler) error {
 	}
 	errs := make(chan error, 1)
 	go func() {
-		err := srv.ListenAndServe()
+		err := srv.Serve(ln)
 		if err != nil && err != http.ErrServerClosed {
 			errs <- err
 			return

@@ -99,4 +99,4 @@ fi
 echo "Starting daemon from this worktree — Ctrl-C to stop."
 echo
 cd "$REPO_ROOT/daemon"
-exec go run ./cmd/wooagent run
+exec go run ./cmd/wooagent run --no-open
