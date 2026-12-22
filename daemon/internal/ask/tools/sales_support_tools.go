@@ -10,49 +10,45 @@ import (
 
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm/anthropic"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/orderctx"
 )
 
 // ListOrdersTool wraps the `wooagent-orders/list` MCP ability. The
-// chat-mode Sales Support agent uses it to find orders by status,
-// customer email, or recency. Mirrors the cadence-mode persona's order
+// chat-mode Sales Support agent uses it to find orders by status or
+// recency. Its results carry no customer details. Mirrors the cadence-mode persona's order
 // list call (`daemon/internal/personas/sales-support/sales_support.go`).
 type ListOrdersTool struct {
 	MCP *mcp.Client
 }
 
 type listOrdersInput struct {
-	Status        string `json:"status,omitempty"`
-	CustomerEmail string `json:"customer_email,omitempty"`
-	Since         string `json:"since,omitempty"`
-	PerPage       int    `json:"per_page,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Since   string `json:"since,omitempty"`
+	PerPage int    `json:"per_page,omitempty"`
 }
 
 type orderListEntry struct {
-	ID            int    `json:"id"`
-	Number        string `json:"number,omitempty"`
-	Status        string `json:"status"`
-	DateCreated   string `json:"date_created,omitempty"`
-	Total         string `json:"total,omitempty"`
-	Currency      string `json:"currency,omitempty"`
-	CustomerEmail string `json:"customer_email,omitempty"`
-	BillingName   string `json:"billing_name,omitempty"`
+	ID          int    `json:"id"`
+	Number      string `json:"number,omitempty"`
+	Status      string `json:"status"`
+	DateCreated string `json:"date_created,omitempty"`
+	Total       string `json:"total,omitempty"`
+	Currency    string `json:"currency,omitempty"`
 }
 
 func (h *ListOrdersTool) Definition() anthropic.ToolDef {
 	return anthropic.ToolDef{
 		Name: "list_orders",
-		Description: "Find orders by status / customer / recency. `status` " +
-			"is the WooCommerce order status (e.g. processing, completed, " +
-			"refunded). `customer_email` filters to one customer. `since` is " +
-			"an ISO8601 date or shorthand like '-7d'. `per_page` defaults to " +
-			"20 and caps at 100.",
+		Description: "Find orders by status / recency. `status` is the " +
+			"WooCommerce order status (e.g. processing, completed, " +
+			"refunded). `since` is an ISO8601 date or shorthand like '-7d'. " +
+			"`per_page` defaults to 20 and caps at 100.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"status":         { "type": "string" },
-				"customer_email": { "type": "string" },
-				"since":          { "type": "string" },
-				"per_page":       { "type": "integer", "default": 20, "minimum": 1, "maximum": 100 }
+				"status":   { "type": "string" },
+				"since":    { "type": "string" },
+				"per_page": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100 }
 			}
 		}`),
 	}
@@ -78,9 +74,6 @@ func (h *ListOrdersTool) Execute(ctx context.Context, raw json.RawMessage) (stri
 	if s := strings.TrimSpace(in.Status); s != "" {
 		params["status"] = s
 	}
-	if e := strings.TrimSpace(in.CustomerEmail); e != "" {
-		params["customer_email"] = e
-	}
 	if s := strings.TrimSpace(in.Since); s != "" {
 		if t, err := parseSince(s); err == nil && !t.IsZero() {
 			params["after"] = t.UTC().Format("2006-01-02T15:04:05")
@@ -98,9 +91,9 @@ func (h *ListOrdersTool) Execute(ctx context.Context, raw json.RawMessage) (stri
 	}{Orders: data.Orders, Count: len(data.Orders)})
 }
 
-// GetOrderTool wraps the `wooagent-orders/get` MCP ability. Returns
-// full body including customer, line items, status, total, and date —
-// the substrate the model uses to ground a reply draft.
+// GetOrderTool wraps the `wooagent-orders/get` MCP ability. Returns the
+// redacted order (see orderctx): line items, status, total, date, and the
+// customer's first name — what the model needs to ground a reply draft.
 type GetOrderTool struct {
 	MCP *mcp.Client
 }
@@ -110,35 +103,13 @@ type getOrderInput struct {
 	Number string `json:"number,omitempty"`
 }
 
-type orderDetail struct {
-	ID            int         `json:"id"`
-	Number        string      `json:"number,omitempty"`
-	Status        string      `json:"status"`
-	DateCreated   string      `json:"date_created,omitempty"`
-	Total         string      `json:"total,omitempty"`
-	Currency      string      `json:"currency,omitempty"`
-	CustomerID    int         `json:"customer_id,omitempty"`
-	CustomerEmail string      `json:"customer_email,omitempty"`
-	BillingName   string      `json:"billing_name,omitempty"`
-	ShippingName  string      `json:"shipping_name,omitempty"`
-	LineItems     []orderLine `json:"line_items,omitempty"`
-	CustomerNote  string      `json:"customer_note,omitempty"`
-}
-
-type orderLine struct {
-	Name     string `json:"name"`
-	Quantity int    `json:"quantity"`
-	Total    string `json:"total,omitempty"`
-	SKU      string `json:"sku,omitempty"`
-}
-
 func (h *GetOrderTool) Definition() anthropic.ToolDef {
 	return anthropic.ToolDef{
 		Name: "get_order",
 		Description: "Fetch a single order by id or order number. Returns " +
-			"full body including customer email, billing/shipping name, line " +
-			"items, status, total, currency, and date. Use before " +
-			"`produce_reply_draft` so the draft is grounded in the real order.",
+			"the customer's first name, line items, status, total, currency, " +
+			"and date. Use before `produce_reply_draft` so the draft is " +
+			"grounded in the real order.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -166,11 +137,11 @@ func (h *GetOrderTool) Execute(ctx context.Context, raw json.RawMessage) (string
 	default:
 		return "", errors.New("get_order: provide id or number")
 	}
-	var o orderDetail
+	var o orderctx.Order
 	if err := callAskAbility(ctx, h.MCP, "wooagent-orders/get", params, &o); err != nil {
 		return "", err
 	}
-	return marshalJSON(o)
+	return marshalJSON(orderctx.Redact(o))
 }
 
 // --------------------------------------------------------- produce_reply_draft
