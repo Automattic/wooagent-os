@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -27,7 +26,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/manifest"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 )
 
 type abilityDoc struct {
@@ -291,14 +292,19 @@ func fetchAbilities(client *http.Client, storeURL, user, pass string, perPage in
 		if err != nil {
 			return nil, err
 		}
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
 		if resp.StatusCode >= 400 {
-			return nil, fmt.Errorf("http %d page=%d body=%s", resp.StatusCode, page, string(body))
+			body, _ := httpbody.ReadTruncated(resp.Body, httpbody.ErrorMax)
+			resp.Body.Close()
+			return nil, fmt.Errorf("http %d page=%d body=%s", resp.StatusCode, page, mcp.Excerpt(string(body)))
+		}
+		body, err := httpbody.Read(resp.Body, httpbody.StoreMax)
+		resp.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read page %d: %w", page, err)
 		}
 		var pageAb abilitiesResponse
 		if err := json.Unmarshal(body, &pageAb); err != nil {
-			return nil, fmt.Errorf("decode page %d: %w  body=%s", page, err, string(body))
+			return nil, fmt.Errorf("decode page %d (%d bytes): %w", page, len(body), err)
 		}
 		if len(pageAb) == 0 {
 			break

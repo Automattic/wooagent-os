@@ -22,13 +22,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm/anthropic"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
@@ -632,7 +632,7 @@ func callAbilityInner(ctx context.Context, c *mcp.Client, ability string, params
 		return fmt.Errorf("decode envelope (%s): %w", ability, err)
 	}
 	if !env.Success {
-		return fmt.Errorf("ability %s failed: %s", ability, env.Error)
+		return fmt.Errorf("ability %s failed: %s", ability, mcp.Excerpt(env.Error))
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
@@ -736,7 +736,7 @@ func pickColdDraftCandidates(ctx context.Context, c mcpLister, skip map[int]stru
 		return nil, fmt.Errorf("decode list envelope: %w", err)
 	}
 	if !env.Success {
-		return nil, fmt.Errorf("list ability failed: %s", env.Error)
+		return nil, fmt.Errorf("list ability failed: %s", mcp.Excerpt(env.Error))
 	}
 	var out struct {
 		Products []productSummary `json:"products"`
@@ -830,7 +830,7 @@ func fetchVoiceCorpus(ctx context.Context, c mcpLister, excludeProductID int) ([
 		return nil, fmt.Errorf("decode corpus envelope: %w", err)
 	}
 	if !env.Success {
-		return nil, fmt.Errorf("corpus ability failed: %s", env.Error)
+		return nil, fmt.Errorf("corpus ability failed: %s", mcp.Excerpt(env.Error))
 	}
 	if err := json.Unmarshal(env.Data, &out); err != nil {
 		return nil, fmt.Errorf("decode corpus data: %w", err)
@@ -1095,14 +1095,18 @@ func draftRewriteOpenAI(
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		raw, _ := io.ReadAll(res.Body)
+		raw, _ := httpbody.ReadTruncated(res.Body, httpbody.ErrorMax)
 		// Same typed error as the Anthropic path so scheduler.classify
 		// treats a throttled or misconfigured local endpoint identically,
 		// whichever provider produced it (DSGWOO-1292).
 		return "", llm.NewAPIStatusError(openAIProvider, res.StatusCode, raw)
 	}
 	var parsed chatResp
-	if err := json.NewDecoder(res.Body).Decode(&parsed); err != nil {
+	raw, err := httpbody.Read(res.Body, httpbody.LLMMax)
+	if err != nil {
+		return "", fmt.Errorf("llm decode: %w", err)
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&parsed); err != nil {
 		return "", fmt.Errorf("llm decode: %w", err)
 	}
 	if len(parsed.Choices) == 0 {

@@ -585,7 +585,7 @@ func callAskAbility(ctx context.Context, c *mcp.Client, ability string, params m
 		return fmt.Errorf("decode envelope (%s): %w", ability, err)
 	}
 	if !env.Success {
-		return fmt.Errorf("ability %s failed: %s", ability, env.Error)
+		return fmt.Errorf("ability %s failed: %s", ability, mcp.Excerpt(env.Error))
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {

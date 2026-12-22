@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/telemetry"
@@ -34,6 +35,10 @@ func classify(err error) (FailureClass, string) {
 	}
 	if errors.Is(err, mcp.ErrSessionLost) {
 		return FailureTransient, "MCP session lost; re-initialize on next attempt"
+	}
+	// Permanent: the same request would get the same oversized response.
+	if errors.Is(err, httpbody.ErrTooLarge) {
+		return FailurePermanent, "response exceeded the size limit; not retrying"
 	}
 	if errors.Is(err, mcp.ErrTransport) {
 		return FailureTransient, "MCP transport error; transient network issue"

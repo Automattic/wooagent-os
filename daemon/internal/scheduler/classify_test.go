@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/telemetry"
@@ -24,6 +25,11 @@ func TestClassify(t *testing.T) {
 		{"deadline exceeded is transient", context.DeadlineExceeded, FailureTransient, "timed out"},
 		{"mcp session lost is transient", fmt.Errorf("call: %w", mcp.ErrSessionLost), FailureTransient, "MCP session"},
 		{"mcp transport is transient", fmt.Errorf("call: %w", mcp.ErrTransport), FailureTransient, "MCP transport"},
+		{
+			"oversized response is permanent",
+			fmt.Errorf("draft proposal: %w", fmt.Errorf("tools/call: %w", httpbody.ErrTooLarge)),
+			FailurePermanent, "response exceeded the size limit; not retrying",
+		},
 		{"unknown error defaults to transient", errors.New("some weird thing"), FailureTransient, "unknown error"},
 
 		// Typed LLM errors. Every LLM call in the daemon routes through

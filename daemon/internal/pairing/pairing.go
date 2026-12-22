@@ -15,11 +15,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 )
 
 // PluginNotInstalled is returned by Request when the store URL responds
@@ -34,6 +36,19 @@ var PluginNotInstalled = errors.New("pairing: Companion Plugin endpoints not reg
 // /wp-json/wooagent/v1/pair/request. The /v1/stores handler maps this to
 // row.failure_reason='pairing_rate_limited'.
 var ErrRateLimited = errors.New("pairing: too many pairing requests")
+
+// ErrRequestRefused is returned by Request when the store answers
+// /wp-json/wooagent/v1/pair/request with any other non-2xx status, such as
+// from a security plugin or firewall in front of the REST API. The
+// /v1/stores handler maps this to row.failure_reason='store_refused'.
+var ErrRequestRefused = errors.New("pairing: the store refused the pairing request")
+
+// refusedError matches ErrRequestRefused while keeping the status error's
+// text.
+type refusedError struct{ status error }
+
+func (e refusedError) Error() string   { return e.status.Error() }
+func (e refusedError) Unwrap() []error { return []error{e.status, ErrRequestRefused} }
 
 // ErrTokenRevoked is returned by VerifyDevice when the plugin responds
 // 401 to /wp-json/wooagent/v1/devices/me — the daemon's stored bearer is
@@ -83,7 +98,7 @@ func NewClient() *Client {
 // Request asks the plugin to register `code` as a pending pairing for
 // `deviceName`. Returns PluginNotInstalled if the route 404s and
 // ErrRateLimited on a 429; any other non-2xx is returned as an error with
-// the response body inlined.
+// the response body inlined that matches ErrRequestRefused.
 func (c *Client) Request(ctx context.Context, storeURL, code, deviceName string) error {
 	u, err := pairURL(storeURL, "request", "")
 	if err != nil {
@@ -110,7 +125,7 @@ func (c *Client) Request(ctx context.Context, storeURL, code, deviceName string)
 		return ErrRateLimited
 	}
 	if res.StatusCode/100 != 2 {
-		return statusError("pair/request", res)
+		return refusedError{statusError("pair/request", res)}
 	}
 	return nil
 }
@@ -152,7 +167,11 @@ func (c *Client) Poll(ctx context.Context, storeURL, code string) (PollResult, e
 		DeviceName  string `json:"device_name"`
 		DeviceToken string `json:"device_token"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&parsed); err != nil {
+	raw, err := httpbody.Read(res.Body, httpbody.PairingMax)
+	if err != nil {
+		return PollResult{}, fmt.Errorf("pair/poll decode: %w", err)
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&parsed); err != nil {
 		return PollResult{}, fmt.Errorf("pair/poll decode: %w", err)
 	}
 	return PollResult{
@@ -250,6 +269,6 @@ func pairURL(storeURL, action, code string) (string, error) {
 }
 
 func statusError(prefix string, res *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-	return fmt.Errorf("%s: %d %s: %s", prefix, res.StatusCode, http.StatusText(res.StatusCode), strings.TrimSpace(string(body)))
+	body, _ := httpbody.ReadTruncated(res.Body, httpbody.ErrorMax)
+	return fmt.Errorf("%s: %d %s: %s", prefix, res.StatusCode, http.StatusText(res.StatusCode), mcp.Excerpt(string(body)))
 }

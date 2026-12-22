@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -268,10 +269,11 @@ func (s *Server) handleCreateStore(w http.ResponseWriter, r *http.Request) {
 	s.respondStoreByID(w, r, id, http.StatusCreated)
 }
 
-// kickoffPairing tells the Companion Plugin to expect `code`. PluginNotInstalled
-// and ErrRateLimited flip the row to failed with a reason code (so the UI can
-// say what went wrong); any other error leaves the row in 'pairing' and
-// doesn't abort — the operator can retry via the rotate-on-resubmit path.
+// kickoffPairing tells the Companion Plugin to expect `code`. PluginNotInstalled,
+// ErrRateLimited and ErrRequestRefused flip the row to failed with a reason
+// code (so the UI can say what went wrong). Any other error, such as a network
+// error or timeout, leaves the row in 'pairing' and doesn't abort — the
+// operator can retry via the rotate-on-resubmit path.
 func (s *Server) kickoffPairing(ctx context.Context, id, storeURL, code string) {
 	err := s.pairing.Request(ctx, storeURL, code, composeDeviceName())
 	if err == nil {
@@ -283,6 +285,11 @@ func (s *Server) kickoffPairing(ctx context.Context, id, storeURL, code string) 
 		reason = "companion_plugin_missing"
 	case errors.Is(err, pairing.ErrRateLimited):
 		reason = "pairing_rate_limited"
+	case errors.Is(err, pairing.ErrRequestRefused):
+		reason = "store_refused"
+		// The error quotes the store's reply, which could repeat the code.
+		slog.Warn("pairing: the store refused the request",
+			"store_url", storeURL, "err", strings.ReplaceAll(err.Error(), code, "[code]"))
 	default:
 		return
 	}

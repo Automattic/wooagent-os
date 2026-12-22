@@ -554,3 +554,17 @@ func assertNothingWritten(t *testing.T, db *sql.DB) {
 		t.Errorf("wrote %d rows, want none", n)
 	}
 }
+
+func TestCallAskAbility_LongStoreErrorIsShortened(t *testing.T) {
+	c := mcptest.New(t, map[string]mcptest.Ability{
+		"wooagent-products/get": func(map[string]any) (any, error) {
+			return nil, errors.New(strings.Repeat("x", 1<<20))
+		},
+	})
+
+	err := callAskAbility(context.Background(), c, "wooagent-products/get", nil, nil)
+
+	if err == nil || len(err.Error()) >= 1000 {
+		t.Errorf("want an error under 1000 characters, got %d", len(fmt.Sprint(err)))
+	}
+}
