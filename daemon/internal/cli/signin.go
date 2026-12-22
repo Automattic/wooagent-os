@@ -114,8 +114,8 @@ func openBrowser(path string) error {
 }
 
 // startSignin creates a sign-in code, prints its link to out and, unless open
-// is nil, opens it in a browser. A browser that fails to open isn't an error:
-// the printed link still works.
+// is nil, opens it in a browser. Failing to open a browser isn't an error: the
+// printed link still works.
 func startSignin(ctx context.Context, am *auth.Manager, root, bindAddr string, open func(path string) error, out io.Writer) error {
 	code, err := am.CreateSigninCode(ctx)
 	if err != nil {
@@ -130,10 +130,10 @@ func startSignin(ctx context.Context, am *auth.Manager, root, bindAddr string, o
 		return nil
 	}
 	path, err := writeSigninPage(root, link)
-	if err != nil {
-		return err
+	if err == nil {
+		err = open(path)
 	}
-	if err := open(path); err != nil {
+	if err != nil {
 		fmt.Fprintf(out, "→ Couldn't open a browser (%v). Use the link above.\n", err)
 	}
 	return nil

@@ -180,6 +180,26 @@ func TestStartSignin_OpenerFails(t *testing.T) {
 	linkIn(t, out.String())
 }
 
+func TestStartSignin_PageCannotBeWritten(t *testing.T) {
+	dir := t.TempDir()
+	am := auth.New(newSigninStore(t, filepath.Join(dir, "t.db")).DB)
+	var out bytes.Buffer
+
+	err := startSignin(context.Background(), am, filepath.Join(dir, "missing"), "localhost:7777",
+		func(string) error {
+			t.Error("opener called without a page to open")
+			return nil
+		}, &out)
+	if err != nil {
+		t.Fatalf("startSignin = %v, want nil", err)
+	}
+	linkIn(t, out.String())
+	if got := out.String(); !strings.Contains(got, "→ Couldn't open a browser (") ||
+		!strings.Contains(got, "). Use the link above.") {
+		t.Errorf("output doesn't point back to the link: %q", got)
+	}
+}
+
 func TestStartSignin_NilOpenerOnlyPrints(t *testing.T) {
 	root := t.TempDir()
 	am := auth.New(newSigninStore(t, filepath.Join(root, "t.db")).DB)

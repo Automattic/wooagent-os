@@ -126,7 +126,7 @@ func TestSession_DatabaseErrorIsNotAnExpiredLink(t *testing.T) {
 func TestPage_NeverContainsToken(t *testing.T) {
 	ts, _, token := newAuthRig(t)
 
-	for _, host := range []string{"localhost:7777", "127.0.0.1:7777", "[::1]:7777", "evil.test"} {
+	for _, host := range []string{"localhost:7777", "127.0.0.1:7777", "[::1]:7777", "other.example"} {
 		t.Run(host, func(t *testing.T) {
 			req, err := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
 			if err != nil {

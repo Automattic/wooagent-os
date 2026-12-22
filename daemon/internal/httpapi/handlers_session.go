@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/wooagent-os/wooagent-os/daemon/internal/auth"
@@ -28,6 +29,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 				"That sign-in link has expired or was already used.")
 			return
 		}
+		slog.Error("sign-in: redeem code", "err", err)
 		writeError(w, http.StatusInternalServerError, "signin_error", "sign-in failed")
 		return
 	}
