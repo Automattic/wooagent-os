@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, Notice, Stack, Text } from '@wordpress/ui';
 import {
   Button,
@@ -23,11 +23,22 @@ type Phase =
   | { kind: 'creating' }
   | { kind: 'pairing'; store: Store; regens: number }
   | { kind: 'paired'; store: Store }
-  | { kind: 'expired_hard' };
+  | { kind: 'expired_hard'; store: Store };
 
 const POLL_INTERVAL_MS = 2000;
 const MAX_REGENS = 1; // brief §6 — auto-regen once, hard-fail on second timeout
 const MUTED = { color: 'var(--wpds-color-foreground-content-neutral-weak)' } as const;
+
+// Copy for each failure_reason the daemon reports on a failed store.
+const FAILURE_COPY: Record<string, string> = {
+  pairing_rate_limited:
+    'Your store is getting too many pairing requests. Wait a minute, then try again.',
+  companion_plugin_missing:
+    "We couldn't find the Companion Plugin on this store. Install and activate it, then try again.",
+  operator_rejected:
+    "The pairing request was rejected in wp-admin. Try again if that wasn't intended.",
+};
+const FAILURE_FALLBACK_COPY = "Pairing didn't finish. Try again.";
 
 export default function Step2Store({ connection, onPaired, onBack }: Props) {
   const [storeUrl, setStoreUrl] = useState('');
@@ -38,6 +49,43 @@ export default function Step2Store({ connection, onPaired, onBack }: Props) {
   const [copied, setCopied] = useState(false);
   const pollTimer = useRef<number | null>(null);
   const tickTimer = useRef<number | null>(null);
+
+  // The phase on screen, or null once unmounted. Lets a late reply tell
+  // whether the step has moved on since it was requested.
+  const phaseRef = useRef<Phase | null>(phase);
+  useEffect(() => {
+    phaseRef.current = phase;
+    return () => {
+      phaseRef.current = null;
+    };
+  }, [phase]);
+  // The pairing phase a replacement code has already been requested for.
+  const regenFor = useRef<Phase | null>(null);
+
+  const returnToForm = useCallback((url: string, message: string): void => {
+    setError(message);
+    // Empty after a mid-pairing reload, so fall back to the store's URL.
+    setStoreUrl((typed) => typed || url);
+    setPhase({ kind: 'idle' });
+  }, []);
+
+  // Every store the daemon hands back during pairing goes through here.
+  const applyStore = useCallback(
+    (store: Store, regens: number): void => {
+      if (store.status === 'failed') {
+        returnToForm(
+          store.url,
+          FAILURE_COPY[store.failure_reason ?? ''] ?? FAILURE_FALLBACK_COPY,
+        );
+      } else if (store.status === 'paired') {
+        setPhase({ kind: 'paired', store });
+        onPaired(store);
+      } else {
+        setPhase({ kind: 'pairing', store, regens });
+      }
+    },
+    [onPaired, returnToForm],
+  );
 
   // Resume in-flight pairing if the operator reloads mid-flow.
   useEffect(() => {
@@ -63,7 +111,7 @@ export default function Step2Store({ connection, onPaired, onBack }: Props) {
   }, [connection]);
 
   // Poll the daemon while we're waiting for wp-admin approval. Stops
-  // automatically on paired / expired / unmount.
+  // automatically on paired / failed / expired / unmount.
   useEffect(() => {
     if (phase.kind !== 'pairing') return;
     let cancelled = false;
@@ -71,9 +119,9 @@ export default function Step2Store({ connection, onPaired, onBack }: Props) {
       try {
         const updated = await api.stores.get(connection, phase.store.id);
         if (cancelled) return;
-        if (updated.status === 'paired') {
-          setPhase({ kind: 'paired', store: updated });
-          onPaired(updated);
+        // Only a settled result changes the phase. Expiry is handled below.
+        if (updated.status === 'paired' || updated.status === 'failed') {
+          applyStore(updated, phase.regens);
         }
       } catch (e) {
         if (!cancelled) {
@@ -86,7 +134,7 @@ export default function Step2Store({ connection, onPaired, onBack }: Props) {
       cancelled = true;
       if (pollTimer.current) window.clearInterval(pollTimer.current);
     };
-  }, [phase, connection, onPaired]);
+  }, [phase, connection, applyStore]);
 
   // Countdown ticker so the "expires in 9:43" label re-renders each second.
   useEffect(() => {
@@ -105,29 +153,33 @@ export default function Step2Store({ connection, onPaired, onBack }: Props) {
     if (now < expiresAt) return;
 
     if (phase.regens >= MAX_REGENS) {
-      setPhase({ kind: 'expired_hard' });
+      setPhase({ kind: 'expired_hard', store: phase.store });
       return;
     }
+    // The ticker keeps firing while the request is pending.
+    if (regenFor.current === phase) return;
+    regenFor.current = phase;
     void (async () => {
       try {
         const fresh = await api.stores.create(connection, phase.store.url);
-        setPhase({
-          kind: 'pairing',
-          store: fresh,
-          regens: phase.regens + 1,
-        });
+        if (phaseRef.current !== phase) return;
+        applyStore(fresh, phase.regens + 1);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (phaseRef.current !== phase) return;
+        returnToForm(
+          phase.store.url,
+          e instanceof Error ? e.message : String(e),
+        );
       }
     })();
-  }, [now, phase, connection]);
+  }, [now, phase, connection, applyStore, returnToForm]);
 
   const startPairing = async () => {
     setError(null);
     setPhase({ kind: 'creating' });
     try {
       const created = await api.stores.create(connection, storeUrl.trim());
-      setPhase({ kind: 'pairing', store: created, regens: 0 });
+      applyStore(created, 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setPhase({ kind: 'idle' });
@@ -275,7 +327,7 @@ export default function Step2Store({ connection, onPaired, onBack }: Props) {
                       connection,
                       phase.store.url,
                     );
-                    setPhase({ kind: 'pairing', store: fresh, regens: 0 });
+                    applyStore(fresh, 0);
                   } catch (e) {
                     setError(
                       e instanceof Error ? e.message : String(e),
@@ -334,11 +386,12 @@ export default function Step2Store({ connection, onPaired, onBack }: Props) {
                   try {
                     const fresh = await api.stores.create(
                       connection,
-                      storeUrl.trim(),
+                      phase.store.url,
                     );
-                    setPhase({ kind: 'pairing', store: fresh, regens: 0 });
+                    applyStore(fresh, 0);
                   } catch (e) {
-                    setError(
+                    returnToForm(
+                      phase.store.url,
                       e instanceof Error ? e.message : String(e),
                     );
                   }

@@ -597,6 +597,8 @@ export interface Store {
   // the operator removes this device in wp-admin; the App.tsx gate keys
   // off === 'paired' so unpaired naturally routes back to onboarding.
   status: 'pairing' | 'paired' | 'expired' | 'failed' | 'unpaired';
+  /** Why pairing stopped, when status is 'failed'. */
+  failure_reason?: string;
   pairing_code?: string;
   pair_url?: string;
   expires_at?: string;

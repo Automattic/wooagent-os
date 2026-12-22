@@ -63,6 +63,10 @@ func Handler(uiSessionToken string) http.Handler {
 	indexWithToken := injectUISessionToken(indexHTML, uiSessionToken)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The UI is not meant to be embedded in a frame on any page.
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			http.NotFound(w, r)
 			return

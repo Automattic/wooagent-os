@@ -30,6 +30,11 @@ import (
 // error.
 var PluginNotInstalled = errors.New("pairing: Companion Plugin endpoints not registered")
 
+// ErrRateLimited is returned by Request when the plugin responds 429 to
+// /wp-json/wooagent/v1/pair/request. The /v1/stores handler maps this to
+// row.failure_reason='pairing_rate_limited'.
+var ErrRateLimited = errors.New("pairing: too many pairing requests")
+
 // ErrTokenRevoked is returned by VerifyDevice when the plugin responds
 // 401 to /wp-json/wooagent/v1/devices/me — the daemon's stored bearer is
 // no longer in wooagent_devices (operator clicked Remove, option reset,
@@ -76,8 +81,9 @@ func NewClient() *Client {
 }
 
 // Request asks the plugin to register `code` as a pending pairing for
-// `deviceName`. Returns PluginNotInstalled if the route 404s; any other
-// non-2xx is returned as an error with the response body inlined.
+// `deviceName`. Returns PluginNotInstalled if the route 404s and
+// ErrRateLimited on a 429; any other non-2xx is returned as an error with
+// the response body inlined.
 func (c *Client) Request(ctx context.Context, storeURL, code, deviceName string) error {
 	u, err := pairURL(storeURL, "request", "")
 	if err != nil {
@@ -99,6 +105,9 @@ func (c *Client) Request(ctx context.Context, storeURL, code, deviceName string)
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusNotFound {
 		return PluginNotInstalled
+	}
+	if res.StatusCode == http.StatusTooManyRequests {
+		return ErrRateLimited
 	}
 	if res.StatusCode/100 != 2 {
 		return statusError("pair/request", res)

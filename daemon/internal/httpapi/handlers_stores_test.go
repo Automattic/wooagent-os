@@ -410,6 +410,45 @@ func TestCreateStore_PluginMissing(t *testing.T) {
 	if created.Status != "failed" {
 		t.Errorf("status=%q, want failed", created.Status)
 	}
+	if created.FailureReason != "companion_plugin_missing" {
+		t.Errorf("failure_reason=%q, want companion_plugin_missing", created.FailureReason)
+	}
+}
+
+// A rate-limited /pair/request flips the row to failed with reason
+// 'pairing_rate_limited'.
+func TestCreateStore_RateLimited(t *testing.T) {
+	pair := &fakePairing{RequestErr: pairing.ErrRateLimited}
+	_, ts := newStoresTestRig(t, pair)
+
+	created := decode[Store](t, postStore(t, ts, "https://mystore.com"))
+	if created.Status != "failed" {
+		t.Errorf("status=%q, want failed", created.Status)
+	}
+	if created.FailureReason != "pairing_rate_limited" {
+		t.Errorf("failure_reason=%q, want pairing_rate_limited", created.FailureReason)
+	}
+}
+
+// Posting the same URL again after a failure starts over: the row returns
+// to 'pairing' and no longer carries the old reason.
+func TestCreateStore_RetryAfterRateLimit(t *testing.T) {
+	pair := &fakePairing{RequestErr: pairing.ErrRateLimited}
+	_, ts := newStoresTestRig(t, pair)
+
+	first := decode[Store](t, postStore(t, ts, "https://mystore.com"))
+	if first.Status != "failed" {
+		t.Fatalf("first status=%q, want failed", first.Status)
+	}
+
+	pair.RequestErr = nil
+	got := decode[Store](t, postStore(t, ts, "https://mystore.com"))
+	if got.Status != "pairing" {
+		t.Errorf("status=%q, want pairing", got.Status)
+	}
+	if got.FailureReason != "" {
+		t.Errorf("failure_reason=%q, want empty", got.FailureReason)
+	}
 }
 
 // GET /v1/stores/:id polls the plugin while pairing. When the plugin
@@ -467,6 +506,9 @@ func TestGetStore_PollRejectedTransitions(t *testing.T) {
 	got := decode[Store](t, res)
 	if got.Status != "failed" {
 		t.Errorf("status=%q, want failed", got.Status)
+	}
+	if got.FailureReason != "operator_rejected" {
+		t.Errorf("failure_reason=%q, want operator_rejected", got.FailureReason)
 	}
 }
 
