@@ -106,9 +106,9 @@ func newRunCmd() *cobra.Command {
 				return fmt.Errorf("no auth tokens present — run `wooagent init` or `wooagent auth token create` first")
 			}
 
-			// Persistent UI session token. Templated into index.html by
-			// the uiassets handler so the embedded UI auto-connects
-			// without the operator pasting a bearer token. Plaintext
+			// Persistent UI session token. The embedded UI receives it
+			// from POST /v1/session in exchange for a one-time sign-in
+			// code, without the operator pasting a bearer token. Plaintext
 			// lives in paths.UISessionFile (mode 0600) so restarts
 			// reuse the same token and don't break already-open
 			// browser sessions. Operator-issued long-lived tokens

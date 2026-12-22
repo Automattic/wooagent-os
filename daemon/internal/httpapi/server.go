@@ -67,11 +67,10 @@ type Server struct {
 // New wires a Server with all required collaborators.
 //
 // `uiSessionToken` is the bearer token the daemon resolves at startup
-// (via auth.Manager.EnsureUISession) so the embedded UI auto-connects
-// without the operator pasting a token. Persists across restarts via
-// paths.UISessionFile. Pass "" to disable auto-auth (the UI falls back
-// to its manual URL+token form). Only ever delivered to loopback Host
-// headers — see uiassets.Handler.
+// (via auth.Manager.EnsureUISession) for the embedded UI. Persists across
+// restarts via paths.UISessionFile. The UI receives it from POST
+// /v1/session in exchange for a one-time sign-in code. Pass "" to disable
+// that exchange.
 //
 // `m` is the pre-signed ability manifest. Threaded through to the
 // abilities Runner so SeedAll / SeedManifest can pre-populate the
@@ -131,9 +130,12 @@ func (s *Server) buildRouter() chi.Router {
 		MaxAge:           300,
 	}))
 
-	// /v1/health is unauthenticated so the UI can probe connectivity before
-	// it has a token to offer. Everything else requires bearer auth.
+	// Two routes need no bearer token: /v1/health, so the UI can probe
+	// connectivity before it has a token to offer, and /v1/session, where a
+	// one-time sign-in code is the credential. Everything else requires
+	// bearer auth.
 	r.Get("/v1/health", s.handleHealth)
+	r.Post("/v1/session", s.handleCreateSession)
 
 	r.Group(func(r chi.Router) {
 		r.Use(s.bearerAuth)
@@ -179,7 +181,7 @@ func (s *Server) buildRouter() chi.Router {
 	// `wooagent run` serves a working app at `/` without a separate UI
 	// process. The Vite dev server on :5173 still works in parallel —
 	// CORS above permits any origin.
-	uiHandler := uiassets.Handler(s.uiSessionToken)
+	uiHandler := uiassets.Handler()
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			writeError(w, http.StatusNotFound, "not_found", "no route matches")
