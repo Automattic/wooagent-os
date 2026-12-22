@@ -158,12 +158,14 @@ function wooagent_companion_register_order_abilities(): void {
 	);
 }
 
-function wooagent_orders_read_permission(): bool {
-	return current_user_can( 'read_private_shop_orders' ) || current_user_can( 'edit_shop_orders' );
+// Reading any order takes read_private_shop_orders.
+function wooagent_orders_read_permission( $input = null ): bool {
+	return current_user_can( 'read_private_shop_orders' );
 }
 
-function wooagent_orders_write_permission(): bool {
-	return current_user_can( 'edit_shop_orders' );
+// Adding a note to any order takes edit_others_shop_orders.
+function wooagent_orders_write_permission( $input = null ): bool {
+	return current_user_can( 'edit_others_shop_orders' );
 }
 
 function wooagent_orders_list_execute( array $args ) {

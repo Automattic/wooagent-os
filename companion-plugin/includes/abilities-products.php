@@ -86,7 +86,7 @@ function wooagent_companion_register_product_abilities(): void {
 			),
 			'category'            => 'wooagent-products',
 			'execute_callback'    => 'wooagent_products_list_execute',
-			'permission_callback' => 'wooagent_products_read_permission',
+			'permission_callback' => 'wooagent_products_list_permission',
 			'meta'                => array(
 				'show_in_rest' => true,
 				'mcp'          => array( 'public' => true ),
@@ -312,12 +312,70 @@ function wooagent_companion_register_product_abilities(): void {
 
 }
 
-function wooagent_products_read_permission(): bool {
-	return current_user_can( 'read_private_products' ) || current_user_can( 'edit_products' );
+/**
+ * The product a permission check applies to, or 0 when the input names none.
+ *
+ * Variations have no per-item capability mapping, so they resolve to their
+ * parent. A variation without a parent resolves to itself.
+ */
+function wooagent_product_permission_id( $input, string $key ): int {
+	// The same cast the execute callbacks use, so both look at one record.
+	$id = is_array( $input ) && isset( $input[ $key ] ) ? (int) $input[ $key ] : 0;
+	// get_post_type( 0 ) would fall back to the global post.
+	if ( $id <= 0 ) {
+		return 0;
+	}
+
+	switch ( get_post_type( $id ) ) {
+		case 'product':
+			return $id;
+		case 'product_variation':
+			$parent_id = (int) wp_get_post_parent_id( $id );
+			return $parent_id ? $parent_id : $id;
+		default:
+			return 0;
+	}
 }
 
-function wooagent_products_write_permission(): bool {
-	return current_user_can( 'edit_products' );
+// Published products need the general read check; any other status also needs edit_others_products.
+function wooagent_products_list_permission( $input = null ): bool {
+	if ( ! wooagent_products_read_permission() ) {
+		return false;
+	}
+
+	$status = is_array( $input ) ? ( $input['status'] ?? 'publish' ) : 'publish';
+	return 'publish' === $status || current_user_can( 'edit_others_products' );
+}
+
+// The general read check, plus read_post on the named product.
+function wooagent_products_read_permission( $input = null ): bool {
+	if ( ! current_user_can( 'read_private_products' ) && ! current_user_can( 'edit_products' ) ) {
+		return false;
+	}
+
+	// products/get names its product "id", variations-list "product_id".
+	foreach ( array( 'id', 'product_id' ) as $key ) {
+		$id = wooagent_product_permission_id( $input, $key );
+		if ( $id && ! current_user_can( 'read_post', $id ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// edit_products and edit_post on the named product, plus publish_products to publish or make private.
+function wooagent_products_write_permission( $input = null ): bool {
+	if ( ! current_user_can( 'edit_products' ) ) {
+		return false;
+	}
+
+	$id = wooagent_product_permission_id( $input, 'id' );
+	if ( $id && ! current_user_can( 'edit_post', $id ) ) {
+		return false;
+	}
+
+	$status = is_array( $input ) ? ( $input['status'] ?? null ) : null;
+	return ! in_array( $status, array( 'publish', 'private' ), true ) || current_user_can( 'publish_products' );
 }
 
 function wooagent_products_list_execute( array $args ) {

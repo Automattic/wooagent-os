@@ -50,8 +50,15 @@ function wooagent_companion_register_customer_abilities(): void {
 	);
 }
 
-function wooagent_customers_read_permission(): bool {
-	return current_user_can( 'list_users' ) || current_user_can( 'edit_shop_orders' );
+// list_users, or edit_user on the named customer.
+function wooagent_customers_read_permission( $input = null ): bool {
+	if ( current_user_can( 'list_users' ) ) {
+		return true;
+	}
+
+	// The same cast the execute callback uses, so both look at one record.
+	$id = is_array( $input ) && isset( $input['id'] ) ? (int) $input['id'] : 0;
+	return $id > 0 && current_user_can( 'edit_user', $id );
 }
 
 function wooagent_customers_get_execute( array $args ) {
