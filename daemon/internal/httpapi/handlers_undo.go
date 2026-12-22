@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/wooagent-os/wooagent-os/daemon/internal/manifest"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/pep"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/telemetry"
 )
@@ -138,7 +139,7 @@ func (s *Server) handleUndoIssue(w http.ResponseWriter, r *http.Request) {
 	// approve path. The audit row carries issue_id so forensic queries
 	// can pair the original approve with its undo.
 	params := map[string]any{"id": pid, undoField: undoValue}
-	decision, _, invokeErr := s.pep.Invoke(ctx, pep.Request{
+	decision, mcpRes, invokeErr := s.pep.Invoke(ctx, pep.Request{
 		Persona: persona,
 		Ability: "wooagent-products/update",
 		Args:    params,
@@ -158,6 +159,24 @@ func (s *Server) handleUndoIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writePEPDenial(w, decision.Reason)
+		return
+	}
+
+	// The call going through doesn't mean the store accepted the write.
+	if len(mcpRes.Content) == 0 {
+		writeError(w, http.StatusBadGateway, "mcp_empty", "MCP returned no content")
+		return
+	}
+	var envelope struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error,omitempty"`
+	}
+	if err := json.Unmarshal([]byte(mcpRes.Content[0].Text), &envelope); err != nil {
+		writeError(w, http.StatusBadGateway, "mcp_decode", err.Error())
+		return
+	}
+	if !envelope.Success {
+		writeError(w, http.StatusBadGateway, "ability_failed", mcp.Excerpt(envelope.Error))
 		return
 	}
 
@@ -326,12 +345,13 @@ func fetchCurrentFieldValue(
 	var env struct {
 		Success bool            `json:"success"`
 		Data    json.RawMessage `json:"data"`
+		Error   string          `json:"error,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(mcpRes.Content[0].Text), &env); err != nil {
 		return "", fmt.Errorf("decode envelope: %w", err)
 	}
 	if !env.Success {
-		return "", fmt.Errorf("wooagent-products/get not successful")
+		return "", fmt.Errorf("wooagent-products/get not successful: %s", mcp.Excerpt(env.Error))
 	}
 	var data map[string]any
 	if err := json.Unmarshal(env.Data, &data); err != nil {

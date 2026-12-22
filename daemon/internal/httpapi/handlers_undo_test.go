@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ type undoMCP struct {
 	calls          []recordedMCPCall
 	getResponse    string // JSON for the next wooagent-products/get
 	updateResponse string // JSON for the next wooagent-products/update
+	updateEmpty    bool   // answer wooagent-products/update with no content
 }
 
 type recordedMCPCall struct {
@@ -49,6 +51,9 @@ func (m *undoMCP) CallTool(_ context.Context, tool string, params any) (mcp.Tool
 		}
 		return mcp.ToolCallResult{Content: []mcp.ContentPart{{Type: "text", Text: body}}}, nil
 	default:
+		if m.updateEmpty {
+			return mcp.ToolCallResult{}, nil
+		}
 		body := m.updateResponse
 		if body == "" {
 			body = `{"success":true}`
@@ -471,3 +476,129 @@ func TestGetIssue_ExposesUndoneAt(t *testing.T) {
 	}
 }
 
+// approveForUndo approves a regular-price change from 39.00 to 44.99, records
+// a turn for its verdict, and leaves the store showing the approved price.
+func approveForUndo(t *testing.T, ts *httptest.Server, st *store.Store, mock *undoMCP) string {
+	t.Helper()
+	id := approveAndGetID(t, ts, map[string]any{
+		"title":   "p",
+		"persona": "pricing",
+		"status":  "in_review",
+		"proposal": map[string]any{
+			"type":    "product_price_change",
+			"content": "rationale",
+			"target": map[string]any{
+				"product_id":     821,
+				"previous_price": 39.00,
+				"regular_price":  "44.99",
+				"target_field":   "regular_price",
+			},
+		},
+	})
+	if _, err := st.DB.ExecContext(context.Background(),
+		`INSERT INTO turn_events (turn_id, event_schema_version, issue_id, started_at, created_at)
+		 VALUES ('turn_1', 1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, id,
+	); err != nil {
+		t.Fatalf("seed turn: %v", err)
+	}
+	mock.getResponse = `{"success":true,"data":{"id":821,"regular_price":"44.99"}}`
+	return id
+}
+
+// postUndo calls the undo endpoint and returns the status and error envelope.
+func postUndo(t *testing.T, ts *httptest.Server, id string) (status int, code, message string) {
+	t.Helper()
+	res := httpPostJSON(t, ts.URL+"/v1/issues/"+id+"/undo", map[string]any{})
+	defer res.Body.Close()
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	return res.StatusCode, body.Error.Code, body.Error.Message
+}
+
+func assertNotUndone(t *testing.T, st *store.Store, id string) {
+	t.Helper()
+	var undoneAt, verdict sql.NullString
+	if err := st.DB.QueryRow(
+		`SELECT i.undone_at, e.verdict_json FROM issues i
+		   JOIN turn_events e ON e.issue_id = i.id WHERE i.id = ?`, id,
+	).Scan(&undoneAt, &verdict); err != nil {
+		t.Fatalf("read undo state: %v", err)
+	}
+	if undoneAt.Valid {
+		t.Errorf("undone_at = %q, want empty", undoneAt.String)
+	}
+	if strings.Contains(verdict.String, "undo") {
+		t.Errorf("verdict = %s, want no undo verdict", verdict.String)
+	}
+}
+
+func TestUndoIssue_RefusedWriteCanBeRetried(t *testing.T) {
+	ts, st, mock := newUndoRig(t)
+	id := approveForUndo(t, ts, st, mock)
+	mock.updateResponse = `{"success":false,"error":"You are not allowed to edit this product."}`
+
+	status, code, message := postUndo(t, ts, id)
+	if status != http.StatusBadGateway || code != "ability_failed" || message != "You are not allowed to edit this product." {
+		t.Errorf("got %d %q %q", status, code, message)
+	}
+	assertNotUndone(t, st, id)
+
+	mock.updateResponse = ""
+	if status, code, _ := postUndo(t, ts, id); status != http.StatusOK {
+		t.Fatalf("second attempt: %d %q", status, code)
+	}
+	var undoneAt, verdict sql.NullString
+	if err := st.DB.QueryRow(
+		`SELECT i.undone_at, e.verdict_json FROM issues i
+		   JOIN turn_events e ON e.issue_id = i.id WHERE i.id = ?`, id,
+	).Scan(&undoneAt, &verdict); err != nil {
+		t.Fatalf("read undo state: %v", err)
+	}
+	if !undoneAt.Valid || !strings.Contains(verdict.String, "undo") {
+		t.Errorf("after retry: undone_at=%q verdict=%q", undoneAt.String, verdict.String)
+	}
+}
+
+func TestUndoIssue_UnreadableWriteReply(t *testing.T) {
+	cases := []struct {
+		name     string
+		empty    bool
+		response string
+		code     string
+	}{
+		{name: "empty content", empty: true, code: "mcp_empty"},
+		{name: "not JSON", response: "<html>", code: "mcp_decode"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, st, mock := newUndoRig(t)
+			id := approveForUndo(t, ts, st, mock)
+			mock.updateEmpty, mock.updateResponse = tc.empty, tc.response
+
+			status, code, _ := postUndo(t, ts, id)
+			if status != http.StatusBadGateway || code != tc.code {
+				t.Errorf("got %d %q, want 502 %q", status, code, tc.code)
+			}
+			assertNotUndone(t, st, id)
+		})
+	}
+}
+
+func TestUndoIssue_RefusedReadShowsStoreMessage(t *testing.T) {
+	ts, st, mock := newUndoRig(t)
+	id := approveForUndo(t, ts, st, mock)
+	mock.getResponse = `{"success":false,"error":"Product not found."}`
+
+	status, code, message := postUndo(t, ts, id)
+	if status != http.StatusBadGateway || code != "stale_check_failed" || !strings.Contains(message, "Product not found.") {
+		t.Errorf("got %d %q %q", status, code, message)
+	}
+	assertNotUndone(t, st, id)
+}
