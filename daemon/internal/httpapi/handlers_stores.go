@@ -31,12 +31,14 @@ import (
 //   - PairingCode/PairURL/ExpiresAt: present only while status='pairing'
 //   - PairedAt: set when status flips to paired
 //   - DeviceName/AbilityCount/LastDiscoveredAt: populated post-pairing
+//   - FailureReason: reason code, present once a pairing attempt has failed
 type Store struct {
 	ID               string `json:"id"`
 	URL              string `json:"url"`
 	MCPEndpoint      string `json:"mcp_endpoint,omitempty"`
 	DeviceName       string `json:"device_name,omitempty"`
 	Status           string `json:"status"`
+	FailureReason    string `json:"failure_reason,omitempty"`
 	PairingCode      string `json:"pairing_code,omitempty"`
 	PairURL          string `json:"pair_url,omitempty"`
 	ExpiresAt        string `json:"expires_at,omitempty"`
@@ -143,13 +145,13 @@ func scanStore(scanner interface {
 	Scan(...any) error
 }) (Store, error) {
 	var s Store
-	var deviceName, pairingCode, expiresAt, pairedAt, lastDiscovered sql.NullString
+	var deviceName, pairingCode, expiresAt, pairedAt, lastDiscovered, failureReason sql.NullString
 	var abilityCount sql.NullInt64
 	if err := scanner.Scan(
 		&s.ID, &s.URL, &s.MCPEndpoint,
 		&deviceName, &s.Status,
 		&pairingCode, &expiresAt, &pairedAt,
-		&lastDiscovered, &abilityCount,
+		&lastDiscovered, &abilityCount, &failureReason,
 	); err != nil {
 		return Store{}, err
 	}
@@ -158,6 +160,7 @@ func scanStore(scanner interface {
 	s.ExpiresAt = expiresAt.String
 	s.PairedAt = pairedAt.String
 	s.LastDiscoveredAt = lastDiscovered.String
+	s.FailureReason = failureReason.String
 	if abilityCount.Valid {
 		v := int(abilityCount.Int64)
 		s.AbilityCount = &v
@@ -172,7 +175,7 @@ func scanStore(scanner interface {
 	return s, nil
 }
 
-const storeSelectCols = `id, url, mcp_endpoint, device_name, status, pairing_code, expires_at, paired_at, last_discovered_at, ability_count`
+const storeSelectCols = `id, url, mcp_endpoint, device_name, status, pairing_code, expires_at, paired_at, last_discovered_at, ability_count, failure_reason`
 
 // handleCreateStore initiates pairing for a store URL.
 //
@@ -266,23 +269,30 @@ func (s *Server) handleCreateStore(w http.ResponseWriter, r *http.Request) {
 }
 
 // kickoffPairing tells the Companion Plugin to expect `code`. PluginNotInstalled
-// flips the row to failed (so the UI surfaces a clear "install the plugin"
-// message); any other error is logged but doesn't abort — the operator
-// can retry via the rotate-on-resubmit path.
+// and ErrRateLimited flip the row to failed with a reason code (so the UI can
+// say what went wrong); any other error leaves the row in 'pairing' and
+// doesn't abort — the operator can retry via the rotate-on-resubmit path.
 func (s *Server) kickoffPairing(ctx context.Context, id, storeURL, code string) {
 	err := s.pairing.Request(ctx, storeURL, code, composeDeviceName())
 	if err == nil {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	if errors.Is(err, pairing.PluginNotInstalled) {
-		_, _ = s.store.DB.ExecContext(ctx,
-			`UPDATE stores SET status='failed', pairing_code=NULL,
-			                  failure_reason='companion_plugin_missing', updated_at=?
-			 WHERE id=? AND status='pairing'`,
-			now, id,
-		)
+	var reason string
+	switch {
+	case errors.Is(err, pairing.PluginNotInstalled):
+		reason = "companion_plugin_missing"
+	case errors.Is(err, pairing.ErrRateLimited):
+		reason = "pairing_rate_limited"
+	default:
+		return
 	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.store.DB.ExecContext(ctx,
+		`UPDATE stores SET status='failed', pairing_code=NULL,
+		                  failure_reason=?, updated_at=?
+		 WHERE id=? AND status='pairing'`,
+		reason, now, id,
+	)
 }
 
 // handleListStores returns every stores row. No pagination — the realistic
