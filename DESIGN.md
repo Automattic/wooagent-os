@@ -55,7 +55,7 @@ When choosing a component, layout, or interaction for a customer-facing change, 
 2. **`@wordpress/ui`** — primary surfaces, layout, typography, status. `Card.Root` / `Stack` / `Text` / `Badge` / `Notice.Root` (compound). The default first stop for new UI.
 3. **`@wordpress/components`** — gap-fillers (`Button`, `Modal`, `Spinner`, `TextControl` / `SearchControl` / `SelectControl`, `FormToggle`). Always verify the component's **Status** in Storybook is `stable` — query the WPDS MCP server (`mcp__wordpress-design-system__get_component_details`) if uncertain. Pass `__next40pxDefaultSize` to every `Button`. **For outbound text links, use `Button variant="link" target="_blank" rel="noreferrer noopener"` with a 16px `arrowUpRight` icon in children** — not `ExternalLink` (superseded), and not the `external` box-with-arrow icon (wrong shape).
 4. **`@wordpress/dataviews`** — when the shape is tabular. The agent roster and abilities screens are the references.
-5. **WooAgent composites** in `ui/src/components/` — `PersonaAvatar`, `ProductThumbnail`, `LeftNav`, `ActionBar`, `BatchProductCard`, `Kpi`, `SectionHeader`, `SourceRow`, `StatusBadge`, `AskAgentDrawer`, `EditPersonaModal`, `PageGlobalActions`. Reach for these before re-implementing a similar shape.
+5. **WooAgent composites** in `ui/src/components/` (and `SignIn` in `ui/src/onboarding/`) — `PersonaAvatar`, `ProductThumbnail`, `LeftNav`, `ActionBar`, `BatchProductCard`, `Kpi`, `SectionHeader`, `SourceRow`, `StatusBadge`, `AskAgentDrawer`, `EditPersonaModal`, `PageGlobalActions`. Reach for these before re-implementing a similar shape.
 6. **Bespoke with a `// CUSTOM:` comment** — last resort. The comment must explain (a) why no WPDS component fits, (b) what's custom about it, (c) where it's documented (DESIGN.md, a P2, an issue). Reviewers reject custom UI that isn't called out.
 
 Query the WPDS MCP (`mcp__wordpress-design-system__get_components`, `…__get_design_tokens`) before guessing whether a tier 2 / 3 component or token exists. The principle: **don't shout against the WPDS** — a screen built from bespoke divs inside a WPDS app reads as the one wrong note on the page.
@@ -236,6 +236,8 @@ WPDS `Modal`. Form for editing an agent's name, role description, and persona-sp
 
 Centered card on a neutral background, WooAgent wordmark above, sequential `Stepper` below the heading. Used for first-run setup (the 13.2 flow). Light surface, indigo primary CTA, no persona color (no agent identity yet at this stage). The stepper is conditional — three steps in the embedded UI, four in Vite dev.
 
+**Sign-in screen (`SignIn.tsx`, embedded UI only).** The page the daemon serves carries no token. The operator arrives through a one-time link from `wooagent run` or `wooagent open`, which saves the connection before the app renders. With no saved connection, the app shows the sign-in screen at any path: the wordmark over a single `Card`, with no stepper and no subheading. The card holds a "Sign in to WooAgent" heading, the `wooagent open` command in the body font, and a `Button variant="link"` labelled "Use a token instead". A link that has expired or was already used adds an error `Notice.Root` above the instructions; with a working saved connection the app renders as normal and says nothing. "Use a token instead" opens the Run locally step, with the page's origin as the default URL and no stepper.
+
 ### `PageGlobalActions` (`ui/src/components/PageGlobalActions.tsx`)
 
 Right-side actions slot shared across every WPDS `<Page>` in WooAgent: an optional global search input (stub for V1) and the "Ask agent" button. Each screen passes it via Page's `actions` prop so heading + search + Ask agent always sit on a single horizontal band. Replaces the prior standalone `TopBar` component, which has been retired.
@@ -279,7 +281,7 @@ The canonical WPDS + library components in use across `ui/`. **Reach for one of 
 
 ### WooAgent components (`ui/src/components/`)
 
-Project-specific composites that wrap or extend the above. See the **Components** section above for descriptions: `PersonaAvatar`, `LeftNav`, `ActionBar`, `BatchProductCard`, `Kpi`, `SectionHeader`, `SourceRow`, `StatusBadge`, `AskAgentDrawer`, `EditPersonaModal`, `PageGlobalActions`. Reach for these before re-implementing similar shapes.
+Project-specific composites that wrap or extend the above. See the **Components** section above for descriptions: `SignIn` (`ui/src/onboarding/`, see Onboarding card), `PersonaAvatar`, `LeftNav`, `ActionBar`, `BatchProductCard`, `Kpi`, `SectionHeader`, `SourceRow`, `StatusBadge`, `AskAgentDrawer`, `EditPersonaModal`, `PageGlobalActions`. Reach for these before re-implementing similar shapes.
 
 ### Out of scope
 

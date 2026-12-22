@@ -145,7 +145,8 @@ export default function OnboardingShell({
         </Stack>
       </header>
 
-      {currentKey !== 'done' && (
+      {/* The embedded UI's stepper has no daemon step to mark as current. */}
+      {currentKey !== 'done' && !(currentKey === 'daemon' && isAutoAuth()) && (
         <div className="wa-onboarding-stepper-wrap">
           <Stepper
             currentKey={currentKey}
@@ -160,11 +161,11 @@ export default function OnboardingShell({
           <Route
             path="daemon"
             element={
-              isAutoAuth() ? (
-                // Embedded-UI build auto-connects via window.__WOOAGENT_TOKEN__.
-                // The Step 1 form is dead in this mode — redirect to the
-                // resume path (Step 2 by default) rather than showing a
-                // confusing URL+token paste form.
+              isAutoAuth() && connection ? (
+                // The embedded UI signs in through a one-time link, so once
+                // connected there is nothing to do here. Without a connection
+                // the operator chose "Use a token instead" on the sign-in
+                // screen and needs the form.
                 <Navigate to={resumePath} replace />
               ) : (
                 <Step1Daemon

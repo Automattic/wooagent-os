@@ -11,16 +11,10 @@ const AUTH_NOTICE_FLAG = 'wooagent.authNoticeReason';
 const STORAGE_KEY = 'wooagent.connection';
 
 // AuthExpiredModal renders when api/client.ts has fired its second 401 in
-// a session (first 401 triggers a silent reload). The actual recovery in
-// the embedded UI is a daemon restart — the daemon mints a fresh
-// ui-session token at startup (per EnsureUISession, see F3) and templates
-// it into every served HTML page via window.__WOOAGENT_TOKEN__. We don't
-// expose a "Create new session token" button here because:
-//   (a) loadConnection() prefers the daemon-injected token over
-//       localStorage, so clearing localStorage doesn't recover.
-//   (b) The realistic 401 frequency (operator deleted state, daemon
-//       reinitialized, etc.) doesn't justify a new unauthed mutation
-//       endpoint on the daemon side.
+// a session (first 401 triggers a silent reload). It is for the Vite dev
+// flow. The embedded UI doesn't reach it: the page carries no token, the
+// operator signs in through a one-time link, and when the session stops
+// working the UI shows the sign-in screen.
 //
 // The modal is non-dismissible — operator must reload.
 export default function AuthExpiredModal() {

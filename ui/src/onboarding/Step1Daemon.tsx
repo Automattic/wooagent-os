@@ -3,6 +3,7 @@ import { Card, Notice, Stack, Text } from '@wordpress/ui';
 import { Button, Spinner, TextControl } from '@wordpress/components';
 import {
   api,
+  isEmbedded,
   loadConnection,
   saveConnection,
   type Connection,
@@ -17,7 +18,7 @@ type Mode =
   | { kind: 'detecting' }
   // Saved connection in localStorage probed clean — show "continue?" card.
   | { kind: 'existing'; connection: Connection }
-  // No saved creds, but localhost:7777 is reachable — ask for token only.
+  // No saved creds, but the default URL is reachable — ask for token only.
   | { kind: 'detected_local'; daemonUrl: string }
   // Nothing reachable — full manual form.
   | { kind: 'manual' };
@@ -27,7 +28,9 @@ const MUTED = { color: 'var(--wpds-color-foreground-content-neutral-weak)' } as 
 
 export default function Step1Daemon({ onConnected }: Props) {
   const [mode, setMode] = useState<Mode>({ kind: 'detecting' });
-  const [daemonUrl, setDaemonUrl] = useState(DEFAULT_URL);
+  // A page the daemon served knows the daemon's address: its own origin.
+  const defaultUrl = isEmbedded() ? window.location.origin : DEFAULT_URL;
+  const [daemonUrl, setDaemonUrl] = useState(defaultUrl);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,10 +53,10 @@ export default function Step1Daemon({ onConnected }: Props) {
         }
       }
       try {
-        await api.health({ daemonUrl: DEFAULT_URL, token: '' });
+        await api.health({ daemonUrl: defaultUrl, token: '' });
         if (!cancelled) {
-          setMode({ kind: 'detected_local', daemonUrl: DEFAULT_URL });
-          setDaemonUrl(DEFAULT_URL);
+          setMode({ kind: 'detected_local', daemonUrl: defaultUrl });
+          setDaemonUrl(defaultUrl);
         }
       } catch {
         if (!cancelled) setMode({ kind: 'manual' });
@@ -62,7 +65,7 @@ export default function Step1Daemon({ onConnected }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [defaultUrl]);
 
   const submit = async (override?: Partial<Connection>) => {
     setError(null);
@@ -245,7 +248,7 @@ export default function Step1Daemon({ onConnected }: Props) {
             label="WooAgent URL"
             value={daemonUrl}
             onChange={(v: string | undefined) => setDaemonUrl(v ?? '')}
-            placeholder={DEFAULT_URL}
+            placeholder={defaultUrl}
             __next40pxDefaultSize
             __nextHasNoMarginBottom
           />

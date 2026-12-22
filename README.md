@@ -23,10 +23,12 @@ The installer detects your platform (macOS / Linux on amd64 or arm64), downloads
 
 ```bash
 wooagent init      # creates ~/.wooagent and mints an initial auth token
-wooagent run       # serves http://localhost:7777
+wooagent run       # serves http://localhost:7777 and opens your browser signed in
 ```
 
-The React UI is baked into the binary — open <http://localhost:7777> in a browser.
+The React UI is baked into the binary. `wooagent run` prints a sign-in link that works once and, on a desktop, opens it for you; over SSH, open the printed link yourself. To sign in another browser while WooAgent is running, use `wooagent open`. Pass `--no-open` to `wooagent run` to keep it from opening a browser.
+
+When `wooagent run` has no terminal (a background service, or output sent to a file), it prints no link. Sign in with `wooagent open`.
 
 Pin a version with `WOOAGENT_VERSION=v0.4.1`. Windows: download the `.zip` from the [Releases page](https://github.com/Automattic/wooagent-os/releases) directly or use WSL.
 
@@ -50,7 +52,7 @@ Two terminals; the daemon's CORS allows cross-origin from `:5173`.
 # Terminal 1 — daemon
 cd daemon
 go run ./cmd/wooagent init           # mints an initial auth token
-go run ./cmd/wooagent run            # serves http://localhost:7777
+go run ./cmd/wooagent run --no-open  # serves http://localhost:7777
 
 # Terminal 2 — Vite dev server
 cd ui && npm install && npm run dev  # serves http://localhost:5173 with hot reload
@@ -63,7 +65,7 @@ To test against the embedded UI (matches the release-binary build):
 ```bash
 cd ui && npm install && npm run build
 bash scripts/build-ui-into-daemon.sh
-cd daemon && go run ./cmd/wooagent run
+cd daemon && go run ./cmd/wooagent run --no-open   # then open the printed sign-in link
 ```
 
 ## Releases

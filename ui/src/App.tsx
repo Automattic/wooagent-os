@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Route, Routes, Navigate, useLocation } from 'react-router-dom';
+import {
+  Route,
+  Routes,
+  Navigate,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import { Stack, Text } from '@wordpress/ui';
 import OnboardingShell from './onboarding/OnboardingShell';
+import SignIn from './onboarding/SignIn';
 import LeftNav from './components/LeftNav';
 import AskAgentDrawer from './components/AskAgentDrawer';
 import AuthExpiredModal from './components/AuthExpiredModal';
@@ -42,7 +49,7 @@ interface AppProps {
   signinFailed?: boolean;
 }
 
-export default function App(_props: AppProps) {
+export default function App({ signinFailed = false }: AppProps) {
   // Every screen renders its own header via the WPDS <Page> component
   // (heading + global search + Ask agent on a single row, via the shared
   // PageGlobalActions helper), so the standalone TopBar component has been
@@ -50,7 +57,10 @@ export default function App(_props: AppProps) {
   // LeftNav based on the entity status of the currently viewed detail page;
   // the inner Shell uses its own useLocation to auto-close the mobile drawer.
   const location = useLocation();
+  const navigate = useNavigate();
   const [connection, setConnection] = useState<Connection | null>(null);
+  // Set by "Use a token instead" on the sign-in screen.
+  const [useToken, setUseToken] = useState(false);
   const [probed, setProbed] = useState(false);
   // Onboarding gate. Tri-state until probed: null = checking, true = ready
   // for kanban, false = onboarding flow takes over the whole window.
@@ -203,6 +213,18 @@ export default function App(_props: AppProps) {
   }, [connection, refreshIssues]);
 
   if (!probed) return null;
+
+  if (isEmbedded() && !connection && !useToken) {
+    return (
+      <SignIn
+        linkFailed={signinFailed}
+        onUseToken={() => {
+          setUseToken(true);
+          navigate('/onboard/daemon', { replace: true });
+        }}
+      />
+    );
+  }
 
   if (!connection || !onboardingComplete) {
     return (
