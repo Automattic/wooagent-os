@@ -78,7 +78,7 @@ func buildGroupedChildTarget(parent, child product, out proposalOut, currency st
 // existing BatchReview UI renders it identically to a variable batch.
 //
 // Returns Drafted{Skipped:true} for any LLM-level skip (no_proposal,
-// insufficient sources) or when no child has a usable anchor.
+// insufficient sources) or when no child can be proposed.
 func draftForGroupedParent(
 	ctx context.Context,
 	deps personas.Deps,
@@ -184,6 +184,9 @@ func draftForGroupedParent(
 			continue
 		}
 		proposed := roundCents(childAnchor * (1 + pct/100.0))
+		if _, dropped := saleNotApplied(field, proposed, c.RegularPrice); dropped {
+			continue
+		}
 		// Sub-cost floor: when this child carries Woo 10.3+ COGS, drop
 		// it from the batch rather than emit a price below cost. Other
 		// children with healthy margins still ship. Logged via the
@@ -217,7 +220,7 @@ func draftForGroupedParent(
 	if len(drafts) == 0 {
 		return personas.Drafted{
 			Skipped:    true,
-			SkipReason: fmt.Sprintf("grouped parent %d (%q) had children but none with usable anchors", parent.ID, parent.Name),
+			SkipReason: fmt.Sprintf("grouped parent %d (%q) had children but none could be proposed: each had no usable price, a new price below cost, or a new sale price at or above its regular price", parent.ID, parent.Name),
 		}, nil
 	}
 

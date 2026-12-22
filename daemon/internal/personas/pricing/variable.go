@@ -29,8 +29,8 @@ type variation struct {
 // return is false when neither field yields a positive decimal — caller
 // skips that variation.
 func pickVariationAnchor(v variation) (float64, string, bool) {
-	regular, _ := strconv.ParseFloat(strings.TrimSpace(v.RegularPrice), 64)
-	sale, _ := strconv.ParseFloat(strings.TrimSpace(v.SalePrice), 64)
+	regular := parsePrice(v.RegularPrice)
+	sale := parsePrice(v.SalePrice)
 	if sale > 0 {
 		return sale, "sale_price", true
 	}
@@ -126,7 +126,7 @@ func buildVariationChildTarget(parent product, v variation, out proposalOut, cur
 // via wooagent-products/update on approve.
 //
 // Returns Drafted{Skipped:true} for any LLM-level skip (no_proposal,
-// insufficient sources) or when no variation has a usable anchor.
+// insufficient sources) or when no variation can be proposed.
 func draftForVariableParent(
 	ctx context.Context,
 	deps personas.Deps,
@@ -209,6 +209,9 @@ func draftForVariableParent(
 			continue
 		}
 		proposed := roundCents(varAnchor * (1 + pct/100.0))
+		if _, dropped := saleNotApplied(field, proposed, v.RegularPrice); dropped {
+			continue
+		}
 		target := buildVariationChildTarget(parent, v, out, currency, varAnchor, field, proposed)
 
 		saleSuffix := ""
@@ -235,7 +238,7 @@ func draftForVariableParent(
 	if len(children) == 0 {
 		return personas.Drafted{
 			Skipped:    true,
-			SkipReason: fmt.Sprintf("variable parent %d (%q) had variations but none with usable anchors", parent.ID, parent.Name),
+			SkipReason: fmt.Sprintf("variable parent %d (%q) had variations but none could be proposed: each had no usable price or a new sale price at or above its regular price", parent.ID, parent.Name),
 		}, nil
 	}
 

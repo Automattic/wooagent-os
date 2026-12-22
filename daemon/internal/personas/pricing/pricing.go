@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strconv"
@@ -206,15 +207,34 @@ func (Pricing) Draft(ctx context.Context, deps personas.Deps) (personas.Drafted,
 // silently anchoring to sale_price, because the dispatcher will need
 // regular_price downstream for back-compat reasons.
 func pickAnchorPrice(p product) (float64, string, bool) {
-	regular, _ := strconv.ParseFloat(strings.TrimSpace(p.RegularPrice), 64)
+	regular := parsePrice(p.RegularPrice)
 	if regular <= 0 {
 		return 0, "", false
 	}
-	sale, _ := strconv.ParseFloat(strings.TrimSpace(p.SalePrice), 64)
+	sale := parsePrice(p.SalePrice)
 	if sale > 0 {
 		return sale, "sale_price", true
 	}
 	return regular, "regular_price", true
+}
+
+// parsePrice reads a store price string, returning 0 (no price) for blank,
+// non-numeric and non-finite values.
+func parsePrice(s string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+// saleNotApplied reports whether writing proposed to field would have no
+// effect because it is a sale price that isn't below the regular price.
+// WooCommerce drops such a sale price when it saves. The regular price is
+// returned for the caller's message.
+func saleNotApplied(field string, proposed float64, regularPrice string) (float64, bool) {
+	regular := parsePrice(regularPrice)
+	return regular, field == "sale_price" && regular > 0 && proposed >= regular
 }
 
 // draftForProduct does the per-product Pricing work: fetch + parse the
@@ -277,12 +297,21 @@ func draftForProduct(
 	if out.ProposedPrice <= 0 {
 		return personas.Drafted{}, fmt.Errorf("proposed_price must be > 0")
 	}
+	// Round to cents once, so every check applies to the value that gets
+	// written.
+	out.ProposedPrice = roundCents(out.ProposedPrice)
 	applyComputedChange(&out, currentPrice)
 	if cost > 0 && out.ProposedPrice < cost {
 		return personas.Drafted{}, fmt.Errorf("proposed_price %.2f below cost-of-goods %.2f (sub-cost floor)", out.ProposedPrice, cost)
 	}
 	if absFloat(out.PercentChange) > 25.0+0.01 {
 		return personas.Drafted{}, fmt.Errorf("percent_change %.2f exceeds ±25%% step cap", out.PercentChange)
+	}
+	if regular, dropped := saleNotApplied(targetField, out.ProposedPrice, p.RegularPrice); dropped {
+		return personas.Drafted{
+			Skipped:    true,
+			SkipReason: fmt.Sprintf("product %d (%q): proposed sale price %.2f isn't below the regular price %.2f", p.ID, p.Name, out.ProposedPrice, regular),
+		}, nil
 	}
 	// Soft-skip no-change proposals — anything that would render as +0.0%
 	// in the title (%+.1f%%) leaves the operator with nothing to approve.
