@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 )
 
 // fakeAdapter is a minimal stand-in for the WP MCP Adapter's JSON-RPC
@@ -341,5 +346,61 @@ func TestCallTool_DecodeErrorOmitsBody(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "canary@example.test") {
 		t.Errorf("error carries the response body: %v", err)
+	}
+}
+
+func TestCallTool_GzipResponseOverLimit(t *testing.T) {
+	var packed bytes.Buffer
+	zw := gzip.NewWriter(&packed)
+	chunk := bytes.Repeat([]byte(" "), 1<<20)
+	for i := 0; i < 200; i++ {
+		if _, err := zw.Write(chunk); err != nil {
+			t.Fatalf("gzip: %v", err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("gzip: %v", err)
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(packed.Bytes())
+	}))
+	defer ts.Close()
+
+	c := NewClient(Config{Endpoint: ts.URL, BearerToken: "tok"})
+	start := time.Now()
+	_, err := c.CallTool(context.Background(), "any-tool", map[string]any{})
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, httpbody.ErrTooLarge) {
+		t.Fatalf("err=%v, want ErrTooLarge", err)
+	}
+	if errors.Is(err, ErrTransport) {
+		t.Errorf("err=%v, must not be ErrTransport", err)
+	}
+	if elapsed >= time.Second {
+		t.Errorf("call took %s, want under 1s", elapsed)
+	}
+}
+
+func TestCallTool_LargeErrorStatusStillClassifies(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 1<<20))
+	}))
+	defer ts.Close()
+
+	c := NewClient(Config{Endpoint: ts.URL, BearerToken: "tok"})
+	_, err := c.CallTool(context.Background(), "any-tool", map[string]any{})
+
+	if !errors.Is(err, ErrStoreGone) {
+		t.Fatalf("err=%v, want ErrStoreGone", err)
+	}
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("err=%v, want a StatusError", err)
+	}
+	if len(se.Body) != httpbody.ErrorMax {
+		t.Errorf("len(Body)=%d, want %d", len(se.Body), httpbody.ErrorMax)
 	}
 }

@@ -15,11 +15,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 )
 
 // PluginNotInstalled is returned by Request when the store URL responds
@@ -152,7 +153,11 @@ func (c *Client) Poll(ctx context.Context, storeURL, code string) (PollResult, e
 		DeviceName  string `json:"device_name"`
 		DeviceToken string `json:"device_token"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&parsed); err != nil {
+	raw, err := httpbody.Read(res.Body, httpbody.PairingMax)
+	if err != nil {
+		return PollResult{}, fmt.Errorf("pair/poll decode: %w", err)
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&parsed); err != nil {
 		return PollResult{}, fmt.Errorf("pair/poll decode: %w", err)
 	}
 	return PollResult{
@@ -250,6 +255,6 @@ func pairURL(storeURL, action, code string) (string, error) {
 }
 
 func statusError(prefix string, res *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+	body, _ := httpbody.ReadTruncated(res.Body, 512)
 	return fmt.Errorf("%s: %d %s: %s", prefix, res.StatusCode, http.StatusText(res.StatusCode), strings.TrimSpace(string(body)))
 }

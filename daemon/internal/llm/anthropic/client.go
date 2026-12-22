@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm"
 )
 
@@ -110,7 +110,12 @@ func (c *Client) Call(ctx context.Context, req Request) (*Response, error) {
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	var raw []byte
+	if resp.StatusCode == http.StatusOK {
+		raw, err = httpbody.Read(resp.Body, httpbody.LLMMax)
+	} else {
+		raw, err = httpbody.ReadTruncated(resp.Body, httpbody.ErrorMax)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: read body: %w", err)
 	}

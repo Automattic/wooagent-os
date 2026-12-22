@@ -33,7 +33,7 @@ var (
 )
 
 // bodyExcerptMax caps how much of the store's response appears in an error
-// message. The full body stays on StatusError.Body. The cap exists because
+// message. StatusError.Body keeps more of it. The cap exists because
 // this string reaches runs.failure_reason, which the run-log UI renders in
 // a table cell.
 const bodyExcerptMax = 160
@@ -56,7 +56,8 @@ type StatusError struct {
 	Endpoint string
 	// StatusCode is the HTTP status.
 	StatusCode int
-	// Body is the raw response body, untruncated.
+	// Body is the raw response body. The client keeps at most its first
+	// httpbody.ErrorMax bytes.
 	Body string
 }
 

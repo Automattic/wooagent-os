@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm"
 )
 
@@ -468,5 +469,18 @@ func TestIntegration_Live(t *testing.T) {
 	}
 	if !strings.Contains(sb.String(), "4") {
 		t.Errorf("expected response to contain '4', got: %q", sb.String())
+	}
+}
+
+func TestAnthropicCall_TooLarge(t *testing.T) {
+	body := `{"content":[],"stop_reason":"end_turn"}`
+	body += strings.Repeat(" ", httpbody.LLMMax+1-len(body))
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body)
+	}))
+
+	_, err := c.Call(context.Background(), Request{Messages: []Message{UserMessage("hi")}})
+	if !errors.Is(err, httpbody.ErrTooLarge) {
+		t.Errorf("err=%v, want ErrTooLarge", err)
 	}
 }

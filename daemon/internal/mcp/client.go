@@ -11,12 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 )
 
 // ErrSessionLost means the MCP server rejected the request because its
@@ -437,7 +438,19 @@ func (c *Client) doRequest(ctx context.Context, method string, params any, out a
 		}
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	// An error body is cut short so the status still classifies; a
+	// successful one over the limit fails the call.
+	var raw []byte
+	if resp.StatusCode >= 400 {
+		raw, err = httpbody.ReadTruncated(resp.Body, httpbody.ErrorMax)
+	} else {
+		raw, err = httpbody.Read(resp.Body, httpbody.StoreMax)
+	}
+	if errors.Is(err, httpbody.ErrTooLarge) {
+		// Not a transport error, and wrapTransportError would hide the
+		// cause from errors.Is.
+		return fmt.Errorf("%s: %w", method, err)
+	}
 	if err != nil {
 		return wrapTransportError(method, err)
 	}
@@ -512,6 +525,6 @@ func (c *Client) doNotification(ctx context.Context, method string, params any) 
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = httpbody.ReadTruncated(resp.Body, httpbody.ErrorMax)
 	return nil
 }

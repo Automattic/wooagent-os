@@ -22,13 +22,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm/anthropic"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
@@ -1095,14 +1095,18 @@ func draftRewriteOpenAI(
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		raw, _ := io.ReadAll(res.Body)
+		raw, _ := httpbody.ReadTruncated(res.Body, httpbody.ErrorMax)
 		// Same typed error as the Anthropic path so scheduler.classify
 		// treats a throttled or misconfigured local endpoint identically,
 		// whichever provider produced it (DSGWOO-1292).
 		return "", llm.NewAPIStatusError(openAIProvider, res.StatusCode, raw)
 	}
 	var parsed chatResp
-	if err := json.NewDecoder(res.Body).Decode(&parsed); err != nil {
+	raw, err := httpbody.Read(res.Body, httpbody.LLMMax)
+	if err != nil {
+		return "", fmt.Errorf("llm decode: %w", err)
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&parsed); err != nil {
 		return "", fmt.Errorf("llm decode: %w", err)
 	}
 	if len(parsed.Choices) == 0 {

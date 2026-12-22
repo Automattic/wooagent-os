@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/personas"
 )
@@ -823,5 +825,19 @@ func TestDraftRewriteOpenAI_NoKeySendsPlaceholder(t *testing.T) {
 	}
 	if auth != "Bearer lm-studio" {
 		t.Errorf("Authorization: want placeholder, got %q", auth)
+	}
+}
+
+func TestDraftRewriteOpenAI_TooLarge(t *testing.T) {
+	body := `{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`
+	body += strings.Repeat(" ", httpbody.LLMMax+1-len(body))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	_, err := draftRewriteOpenAI(context.Background(), server.URL, "key", "model", product{Name: "Throw"}, "skill", nil, draftOpts{})
+	if !errors.Is(err, httpbody.ErrTooLarge) {
+		t.Errorf("err=%v, want ErrTooLarge", err)
 	}
 }

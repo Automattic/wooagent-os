@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 )
 
 // ModelTester validates that a (kind, api_key, endpoint, default_model)
@@ -125,7 +126,10 @@ func (t *realModelTester) testOpenAI(ctx context.Context, a ModelTestArgs) Model
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	raw, _ := io.ReadAll(res.Body)
+	raw, err := httpbody.Read(res.Body, httpbody.ModelListMax)
+	if err != nil {
+		return ModelTestOutcome{Message: "could not read the model list from api.openai.com: " + err.Error()}
+	}
 	_ = json.Unmarshal(raw, &parsed)
 	models := make([]string, 0, len(parsed.Data))
 	for _, m := range parsed.Data {
@@ -159,7 +163,10 @@ func (t *realModelTester) testOllama(ctx context.Context, a ModelTestArgs) Model
 			Name string `json:"name"`
 		} `json:"models"`
 	}
-	raw, _ := io.ReadAll(res.Body)
+	raw, err := httpbody.Read(res.Body, httpbody.ModelListMax)
+	if err != nil {
+		return ModelTestOutcome{Message: "could not read the model list from Ollama at " + endpoint + ": " + err.Error()}
+	}
 	_ = json.Unmarshal(raw, &parsed)
 	models := make([]string, 0, len(parsed.Models))
 	for _, m := range parsed.Models {
