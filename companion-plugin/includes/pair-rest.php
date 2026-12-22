@@ -104,18 +104,44 @@ function wooagent_companion_register_pair_routes(): void {
 }
 
 /**
- * Fixed-window rate gate for public pairing registration.
+ * Fixed-window rate gate for public pairing registration. Re-sending a code
+ * whose pairing is still pending doesn't count. Every other call does,
+ * including new codes and codes that are no longer pending.
  */
-function wooagent_companion_pair_request_permission() {
+function wooagent_companion_pair_request_permission( $request = null ) {
+	$record = wooagent_companion_pair_record_for_request( $request );
+	if ( $record !== null && ( $record['status'] ?? '' ) === 'pending' ) {
+		return true;
+	}
 	return wooagent_companion_pair_rate_limit( 'request', WOOAGENT_PAIR_REQUEST_RATE_LIMIT );
 }
 
 /**
- * Fixed-window rate gate for public pairing polling. The higher threshold
- * leaves headroom above the daemon UI's normal two-second poll cadence.
+ * Fixed-window rate gate for public pairing polling. Polls for a code that has
+ * a pairing record, whatever its status, don't count. Calls with a missing,
+ * malformed, unknown or expired code do.
  */
-function wooagent_companion_pair_poll_permission() {
+function wooagent_companion_pair_poll_permission( $request = null ) {
+	if ( wooagent_companion_pair_record_for_request( $request ) !== null ) {
+		return true;
+	}
 	return wooagent_companion_pair_rate_limit( 'poll', WOOAGENT_PAIR_POLL_RATE_LIMIT );
+}
+
+/**
+ * Reads the pairing record for the request's code without changing or
+ * extending it. Returns null when there is none.
+ */
+function wooagent_companion_pair_record_for_request( $request ): ?array {
+	if ( ! $request instanceof WP_REST_Request ) {
+		return null;
+	}
+	$code = wooagent_companion_pair_sanitize_code( $request->get_param( 'code' ) );
+	if ( ! wooagent_companion_pair_valid_code( $code ) ) {
+		return null;
+	}
+	$record = get_transient( wooagent_companion_pair_transient_key( $code ) );
+	return is_array( $record ) ? $record : null;
 }
 
 /**
