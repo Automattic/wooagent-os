@@ -41,7 +41,7 @@ Until pairing ships, authenticate with a WordPress Application Password (Users â
 == Changelog ==
 
 = 0.4.2 =
-* Checks permissions against the specific product, order or customer. Custom staff roles that only have edit_shop_orders can no longer read orders or customers, or add order notes, through WooAgent. Administrators and shop managers are unaffected.
+* Checks permissions against the specific product or customer, and requires store-wide access for orders. Custom staff roles may lose access through WooAgent: orders and customers need more than edit_shop_orders, products that aren't published need edit_others_products to list, and publishing needs publish_products. Administrators and shop managers are unaffected.
 * A valid pairing code is no longer affected by the pairing rate limit.
 * Product requests with an unusable ID return a not-found error.
 
