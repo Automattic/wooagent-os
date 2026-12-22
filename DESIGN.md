@@ -222,11 +222,13 @@ Shared eyebrow + optional title / inline badge / right-aligned meta or action ro
 
 Uses WPDS intent variants only (`high`, `medium`, `low`, `stable`, `informational`, `draft`, `none`). No persona color. No custom hex.
 
-### `AskAgentDrawer` (`ui/src/components/AskAgentDrawer.tsx`)
+### `AskAgentDrawer` (`ui/src/components/AskAgentDrawer/index.tsx`)
 
 Right-side drawer triggered from the "Ask agent" button in `PageGlobalActions` (or globally via ⌘K / Ctrl+K). Conversational chat with the relevant persona. Streaming is a single steady spinner — no typewriter, no shimmer.
 
 The message transcript, composer, and send button are composed from `@automattic/agenttic-ui` (the drawer shell, header, agent `Picker`, suggestion rows, `ThinkingBlock`, and chips stay WooAgent-native). Agenttic ships its own design language, so it's re-skinned to WPDS in the `.wa-drawer .agenttic` block of `app.css` by re-pointing its CSS custom properties: colors (`--color-*`) → WPDS color tokens, and **type styles** (`--text-base/sm/xs` + their line-heights, `--font-weight-*`, `--font-sans`) → the WPDS typography scale. The type mapping is by semantic role — `base → body-md`, `sm → sm`, `xs → xs` — and Agenttic's three weights all collapse to WPDS `medium` (WPDS has no bold; the operator UI renders none either). Agenttic's negative letter-spacing is reset to `normal`. A few sizes Agenttic hardcodes with `!important` live only in its `ImageUploader` and chart sub-components, which this drawer doesn't surface, so they're left alone.
+
+Message markdown has two `// CUSTOM:` renderers in `AskAgentDrawer/markdown.tsx`: an image shows as its alt text (or "Image not shown"), and a link is a `@wordpress/ui` `Link` opening in a new tab, followed by its full address as secondary text unless the label already is that address. Only `http` and `https` addresses become links; any other link shows its label as plain text.
 
 ### `EditPersonaModal` (`ui/src/components/EditPersonaModal.tsx`)
 

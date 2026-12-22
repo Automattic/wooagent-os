@@ -6,10 +6,12 @@ import {
   AgentUIContainer,
   AgentUIMessages,
   AgentUIInput,
+  createMessageRenderer,
 } from '@automattic/agenttic-ui';
 import Picker from './Picker';
 import ThinkingBlock from './ThinkingBlock';
 import { adaptMessages } from './adaptMessages';
+import { askMarkdownComponents } from './markdown';
 import {
   api,
   type AskAgent,
@@ -58,6 +60,11 @@ const AGENT_LABELS: Record<AskAgent, string> = {
   pricing: 'Pricing',
   'sales-support': 'Sales Support',
 };
+
+// Created once, outside the component, so messages don't remount on each render.
+const messageRenderer = createMessageRenderer({
+  components: askMarkdownComponents,
+});
 
 export default function AskAgentDrawer({ isOpen, onClose, connection }: Props) {
   const [activeAgent, setActiveAgent] = useState<AskAgent>('chief_of_staff');
@@ -217,6 +224,7 @@ export default function AskAgentDrawer({ isOpen, onClose, connection }: Props) {
           variant="embedded"
           className="agenttic wa-chat-stack"
           messages={adapted}
+          messageRenderer={messageRenderer}
           isProcessing={isProcessingForAgenttic}
           onSubmit={submit}
           inputValue={input}
