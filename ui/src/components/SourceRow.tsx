@@ -3,6 +3,7 @@ import { Button } from '@wordpress/components';
 import { Icon, arrowUpRight } from '@wordpress/icons';
 import type { PriceSource } from '../api/client';
 import { formatPrice } from '../screens/IssueDetail';
+import { safeHttpUrl } from '../lib/safeUrl';
 
 interface SourceRowProps {
   source: PriceSource;
@@ -19,12 +20,8 @@ function SourceRow({ source, currency, proposed }: SourceRowProps) {
       : diff > 0
         ? `${formatPrice(diff, sourceCurrency)} higher`
         : `${formatPrice(-diff, sourceCurrency)} lower`;
-  let host = source.url;
-  try {
-    host = new URL(source.url).hostname.replace(/^www\./, '');
-  } catch {
-    /* fall through with raw url */
-  }
+  const url = safeHttpUrl(source.url);
+  const host = url && new URL(url).hostname.replace(/^www\./, '');
   return (
     <Stack
       direction="row"
@@ -61,24 +58,35 @@ function SourceRow({ source, currency, proposed }: SourceRowProps) {
             {source.comparable_product}
           </Text>
         </Stack>
-        <span style={{ fontSize: 'var(--wpds-typography-font-size-xs)' }}>
-          <Button
-            variant="link"
-            href={source.url}
-            target="_blank"
-            rel="noreferrer noopener"
+        {source.url && (
+          <span
+            style={{
+              fontSize: 'var(--wpds-typography-font-size-xs)',
+              overflowWrap: 'anywhere',
+            }}
           >
-            {host}
-            <Icon
-              icon={arrowUpRight}
-              size={16}
-              style={{
-                verticalAlign: 'text-bottom',
-                marginInlineStart: 'var(--wpds-dimension-padding-xs)',
-              }}
-            />
-          </Button>
-        </span>
+            {url ? (
+              <Button
+                variant="link"
+                href={url}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                {host}
+                <Icon
+                  icon={arrowUpRight}
+                  size={16}
+                  style={{
+                    verticalAlign: 'text-bottom',
+                    marginInlineStart: 'var(--wpds-dimension-padding-xs)',
+                  }}
+                />
+              </Button>
+            ) : (
+              source.url
+            )}
+          </span>
+        )}
         {source.note && (
           <Text
             variant="body-sm"

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -410,7 +411,8 @@ func portFromAddr(addr string) string {
 // chat-mode agents — Chief of Staff (CoS) plus the three specialists
 // (Marketing, Pricing, Sales Support). MCP-backed tools (list_products,
 // get_product, list_orders, get_order, produce_description_rewrite,
-// produce_social_post, produce_launch_copy, produce_reply_draft) are
+// produce_social_post, produce_launch_copy, produce_recommendation,
+// produce_reply_draft) are
 // registered even when mcpClient is nil; those calls then return "MCP
 // client not configured". The picker's disabled Inventory / Accounting /
 // Reporting entries have no daemon-side equivalent — they're handled
@@ -449,7 +451,7 @@ func buildAskConfig(env personas.Env, st *store.Store, sch *scheduler.Scheduler,
 	pricingTools = append(pricingTools,
 		&asktools.ListProductsTool{MCP: mcpClient},
 		&asktools.GetProductTool{MCP: mcpClient},
-		&asktools.ProduceRecommendationTool{DB: st.DB},
+		&asktools.ProduceRecommendationTool{DB: st.DB, MCP: mcpClient, Currency: cmp.Or(env.DefaultCurrency, "USD")},
 	)
 
 	salesSupportTools := append([]anthropic.ToolHandler{}, sharedReads...)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -197,7 +198,8 @@ func (s *Server) handleUndoIssue(w http.ResponseWriter, r *http.Request) {
 // reverse an approve. For price changes, the field comes from
 // target.target_field (defaulting to regular_price for back-compat with
 // proposals that predate the sale-price work) and the value is the
-// formatted previous_price. For description rewrites, the field is
+// formatted previous_price, or blank to remove a sale price that wasn't
+// there before. For description rewrites, the field is
 // "description" and the value is target.previous (the body the product
 // had before we shipped the rewrite).
 func buildUndoParams(proposalType string, target map[string]any) (field string, value string, err *undoParamsErr) {
@@ -243,6 +245,9 @@ func buildUndoParams(proposalType string, target map[string]any) (field string, 
 		if f <= 0 {
 			return "", "", &undoParamsErr{HTTPStatus: http.StatusUnprocessableEntity, Code: "no_prior_value", Message: "previous_price must be > 0"}
 		}
+		if field == "sale_price" && hadNoSale(target) {
+			return field, "", nil
+		}
 		value = strconv.FormatFloat(f, 'f', 2, 64)
 		return field, value, nil
 
@@ -264,6 +269,30 @@ func buildUndoParams(proposalType string, target map[string]any) (field string, 
 			Message:    "proposal_type " + proposalType + " cannot be undone",
 		}
 	}
+}
+
+// hadNoSale reports whether the store showed no sale price in effect when
+// the proposal was made, in which case undoing a sale means removing it.
+// WooCommerce applies a sale price only when it is below the regular price.
+// It is false when the proposal doesn't record the regular price.
+func hadNoSale(target map[string]any) bool {
+	regular, ok := observedPrice(target, "regular_price_observed")
+	if !ok {
+		return false
+	}
+	sale, ok := observedPrice(target, "sale_price_observed")
+	return !ok || sale >= regular
+}
+
+// observedPrice reads a price string recorded on the proposal target. Only
+// a finite value above zero is a price.
+func observedPrice(target map[string]any, key string) (float64, bool) {
+	s, _ := target[key].(string)
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // fetchCurrentFieldValue calls wooagent-products/get via PEP and returns

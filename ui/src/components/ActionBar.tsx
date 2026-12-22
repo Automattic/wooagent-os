@@ -80,6 +80,9 @@ interface ReviewProps {
    * "$39.00 → $44.99 · +15.4%".
    */
   priceSummary?: string;
+  /** Used when entity='price'. Which price approval changes. Defaults to
+   *  'regular_price'. */
+  priceTargetField?: 'regular_price' | 'sale_price';
   /**
    * Used when entity='message'. Split so the header line shows the name
    * and the helper line shows the email — no repetition across the two.
@@ -287,7 +290,7 @@ function ReviewBar(props: ReviewProps) {
   if (isPrice) {
     primaryLine = 'Price change ready';
     helperLine = props.productBound
-      ? 'Approval will update regular_price on this product'
+      ? `Approval will update the ${props.priceTargetField === 'sale_price' ? 'sale' : 'regular'} price on this product`
       : 'no live product bound · approval will write via the dev proxy';
     approveLabel = 'Approve & apply price';
     approveBusy = 'Applying price…';

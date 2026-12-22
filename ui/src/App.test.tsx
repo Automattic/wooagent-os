@@ -2,6 +2,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { openBoard } from './lib/navigation';
+
+// jsdom can't load another page.
+vi.mock('./lib/navigation', () => ({ openBoard: vi.fn() }));
 
 vi.mock('./components/AskAgentDrawer', () => ({
   default: () => null,
@@ -352,6 +356,21 @@ describe('App after connecting with a token', () => {
       await screen.findByRole('button', { name: 'Open menu' }),
     ).toBeInTheDocument();
     expect([...renderedSteps]).toEqual([]);
+  });
+
+  it('loads the board from the last onboarding step', async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ daemonUrl: 'http://daemon.test', token: 'token-123' }),
+    );
+    stubDaemon({ provider: false });
+
+    renderAsMain('/onboard/done');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Get started' }),
+    );
+
+    expect(openBoard).toHaveBeenCalledOnce();
   });
 
   it('stays on Connecting until the setup check finishes', async () => {

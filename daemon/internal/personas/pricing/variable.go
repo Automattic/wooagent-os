@@ -29,8 +29,8 @@ type variation struct {
 // return is false when neither field yields a positive decimal — caller
 // skips that variation.
 func pickVariationAnchor(v variation) (float64, string, bool) {
-	regular, _ := strconv.ParseFloat(strings.TrimSpace(v.RegularPrice), 64)
-	sale, _ := strconv.ParseFloat(strings.TrimSpace(v.SalePrice), 64)
+	regular := parsePrice(v.RegularPrice)
+	sale := parsePrice(v.SalePrice)
 	if sale > 0 {
 		return sale, "sale_price", true
 	}
@@ -126,7 +126,7 @@ func buildVariationChildTarget(parent product, v variation, out proposalOut, cur
 // via wooagent-products/update on approve.
 //
 // Returns Drafted{Skipped:true} for any LLM-level skip (no_proposal,
-// insufficient sources) or when no variation has a usable anchor.
+// insufficient sources) or when no variation can be proposed.
 func draftForVariableParent(
 	ctx context.Context,
 	deps personas.Deps,
@@ -147,7 +147,8 @@ func draftForVariableParent(
 
 	// Synthesize a parent struct for the LLM prompt with the median anchor
 	// in RegularPrice. The model doesn't need to know it's variable — it
-	// benchmarks one price; we fan the returned percent out below.
+	// benchmarks one price; we fan the percent change computed from it
+	// out below.
 	parentForLLM := parent
 	parentForLLM.RegularPrice = strconv.FormatFloat(anchor, 'f', 2, 64)
 	parentForLLM.SalePrice = ""
@@ -187,6 +188,7 @@ func draftForVariableParent(
 	if out.ProposedPrice <= 0 {
 		return personas.Drafted{}, fmt.Errorf("proposed_price must be > 0")
 	}
+	applyComputedChange(&out, anchor)
 	if absFloat(out.PercentChange) > 25.0+0.01 {
 		return personas.Drafted{}, fmt.Errorf("percent_change %.2f exceeds ±25%% step cap", out.PercentChange)
 	}
@@ -207,6 +209,9 @@ func draftForVariableParent(
 			continue
 		}
 		proposed := roundCents(varAnchor * (1 + pct/100.0))
+		if _, dropped := saleNotApplied(field, proposed, v.RegularPrice); dropped {
+			continue
+		}
 		target := buildVariationChildTarget(parent, v, out, currency, varAnchor, field, proposed)
 
 		saleSuffix := ""
@@ -233,7 +238,7 @@ func draftForVariableParent(
 	if len(children) == 0 {
 		return personas.Drafted{
 			Skipped:    true,
-			SkipReason: fmt.Sprintf("variable parent %d (%q) had variations but none with usable anchors", parent.ID, parent.Name),
+			SkipReason: fmt.Sprintf("variable parent %d (%q) had variations but none could be proposed: each had no usable price or a new sale price at or above its regular price", parent.ID, parent.Name),
 		}, nil
 	}
 
