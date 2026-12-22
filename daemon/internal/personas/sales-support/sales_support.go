@@ -244,7 +244,7 @@ func draftForOrder(
 			"customer_id":    o.CustomerID,
 			"customer_email": o.CustomerEmail,
 			"customer_name":  customerName,
-			"line_items":     summarizeLineItems(o.LineItems),
+			"line_items":     orderctx.SummarizeLineItems(o.LineItems),
 			"note_type":      noteType,
 			"subject_hint":   titleSubject,
 		},
@@ -354,20 +354,6 @@ func getOrder(ctx context.Context, c *mcp.Client, id int) (order, error) {
 		o.ID = id
 	}
 	return o, nil
-}
-
-func summarizeLineItems(items []lineItem) []map[string]any {
-	out := make([]map[string]any, 0, len(items))
-	for _, li := range items {
-		out = append(out, map[string]any{
-			"product_id": li.ProductID,
-			"name":       li.Name,
-			"quantity":   li.Quantity,
-			"total":      li.Total,
-			"sku":        li.SKU,
-		})
-	}
-	return out
 }
 
 // ---------------------------------------------------------------- Anthropic

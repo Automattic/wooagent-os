@@ -247,8 +247,11 @@ func (h *ProduceReplyDraftTool) Execute(ctx context.Context, raw json.RawMessage
 		"order_status":   order.Status,
 		"order_total":    order.Total,
 		"order_currency": order.Currency,
+		"order_date":     order.DateCreated,
+		"customer_id":    order.CustomerID,
 		"customer_email": order.CustomerEmail,
 		"customer_name":  customerName,
+		"line_items":     orderctx.SummarizeLineItems(order.LineItems),
 		"note_type":      in.NoteType,
 		"subject_hint":   in.SubjectHint,
 	}

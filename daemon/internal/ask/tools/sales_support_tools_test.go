@@ -204,8 +204,11 @@ func TestProduceReplyDraft_UsesStoreRecord(t *testing.T) {
 		"order_status":   "completed",
 		"order_total":    "82.00",
 		"order_currency": "USD",
+		"order_date":     "",
+		"customer_id":    float64(0),
 		"customer_email": "p@example.com",
 		"customer_name":  "Priya Kumar",
+		"line_items":     []any{},
 		"note_type":      "shipping_update",
 		"subject_hint":   "Your order",
 	}
@@ -393,5 +396,58 @@ func TestListOrders_NoCustomerPII(t *testing.T) {
 	}
 	if _, ok := sent["customer_email"]; ok {
 		t.Errorf("customer_email sent to the store: %v", sent)
+	}
+}
+
+func TestProduceReplyDraft_StoresOrderDetails(t *testing.T) {
+	db := newTestDB(t)
+	ensureAgent(t, db, "sales-support")
+	order := priyaOrder()
+	order["date_created"] = "2026-05-01T10:00:00"
+	order["customer_id"] = 37
+	order["line_items"] = []map[string]any{
+		{"product_id": 12, "name": "Linen Napkin", "quantity": 4, "total": "48.00", "sku": "LN-4"},
+	}
+	tool := &ProduceReplyDraftTool{DB: db, MCP: orderStore(t, order)}
+	out, err := tool.Execute(context.Background(), json.RawMessage(replyDraftInput))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+
+	_, target, _ := readDraft(t, db)
+	if target["order_date"] != "2026-05-01T10:00:00" {
+		t.Errorf("order_date = %v", target["order_date"])
+	}
+	if target["customer_id"] != float64(37) {
+		t.Errorf("customer_id = %v", target["customer_id"])
+	}
+	wantItems := []any{map[string]any{
+		"product_id": float64(12), "name": "Linen Napkin", "quantity": float64(4), "total": "48.00", "sku": "LN-4",
+	}}
+	if !reflect.DeepEqual(target["line_items"], wantItems) {
+		t.Errorf("line_items = %v, want %v", target["line_items"], wantItems)
+	}
+
+	// The stored details are for the board. The tools that read proposals
+	// back to the model don't return them.
+	var created produceOutput
+	if err := json.Unmarshal([]byte(out), &created); err != nil {
+		t.Fatalf("decode output: %v", err)
+	}
+	listed, err := (&ListProposalsTool{DB: db}).Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("list_proposals: %v", err)
+	}
+	got, err := (&GetProposalTool{DB: db}).Execute(context.Background(),
+		json.RawMessage(`{"id":"`+created.ProposalID+`"}`))
+	if err != nil {
+		t.Fatalf("get_proposal: %v", err)
+	}
+	for _, result := range []string{out, listed, got} {
+		for _, detail := range []string{"Linen Napkin", "2026-05-01", "p@example.com", "line_items", "customer_id"} {
+			if strings.Contains(result, detail) {
+				t.Errorf("tool result carries %q: %s", detail, result)
+			}
+		}
 	}
 }

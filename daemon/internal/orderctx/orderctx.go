@@ -37,6 +37,22 @@ type Order struct {
 	DateModified  string     `json:"date_modified"`
 }
 
+// SummarizeLineItems is the form line items take on a stored proposal
+// target.
+func SummarizeLineItems(items []LineItem) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, li := range items {
+		out = append(out, map[string]any{
+			"product_id": li.ProductID,
+			"name":       li.Name,
+			"quantity":   li.Quantity,
+			"total":      li.Total,
+			"sku":        li.SKU,
+		})
+	}
+	return out
+}
+
 // PromptOrder is the redacted subset of an order that may be sent to a
 // model. It carries no email and no surname, only the first name and the
 // order fields needed to compose a reply. Adding a customer field here
