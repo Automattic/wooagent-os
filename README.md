@@ -8,7 +8,7 @@ A fleet of AI agents — Marketing, Pricing, Sales Support today; Inventory, Rep
 
 - **MCP-native.** Connects to any WordPress/WooCommerce site via the MCP Adapter. Every plugin that registers abilities through the WP Abilities API is available to the agent fleet — no bespoke integrations.
 - **Local-first.** Daemon, SQLite store, run log, and Companion Plugin stay on your machine. The only data that leaves is the prompt you've configured your LLM provider to receive.
-- **Model-agnostic.** Point the daemon at any frontier provider (Anthropic, Google, OpenAI, xAI) or local runtime (Ollama, LM Studio, llama.cpp). The fleet runs identically.
+- **Model-agnostic.** Point the daemon at any frontier provider (Anthropic, Google, OpenAI, xAI) or local runtime (Ollama, LM Studio, llama.cpp). Pricing and Sales Support require an Anthropic model today.
 - **Propose-approve trust gate.** A pre-signed manifest of trusted abilities plus a deterministic non-LLM middleware verifies every store-mutating call. Prompt-injected or hallucinated tool calls are denied, not executed. Every write requires explicit operator approval.
 
 ## Install
@@ -30,7 +30,7 @@ The React UI is baked into the binary. `wooagent run` prints a sign-in link that
 
 When `wooagent run` has no terminal (a background service, or output sent to a file), it prints no link. Sign in with `wooagent open`.
 
-Pin a version with `WOOAGENT_VERSION=v0.4.1`. Windows: download the `.zip` from the [Releases page](https://github.com/Automattic/wooagent-os/releases) directly or use WSL.
+Pin a version with `WOOAGENT_VERSION=v0.4.2`. Windows: download the `.zip` from the [Releases page](https://github.com/Automattic/wooagent-os/releases) directly or use WSL.
 
 ## Connecting a WooCommerce store
 

@@ -29,7 +29,7 @@ require_text() {
 	local file="$1"
 	local text="$2"
 	local label="$3"
-	if ! rg -Fq "$text" "$file"; then
+	if ! grep -Fq -- "$text" "$file"; then
 		fail "$label"
 	fi
 }
@@ -55,15 +55,15 @@ php "$REPO_ROOT/tests/companion-plugin/auth-rest-test.php"
 php "$REPO_ROOT/tests/companion-plugin/auth-non-rest-test.php"
 php "$REPO_ROOT/tests/companion-plugin/pairing-security-test.php"
 
-if rg -n "wooagent_companion_register_debug_route|'/source'|'/selftest'|Reflection(Class|Function)|file_get_contents|set_error_handler" "$MAIN_FILE"; then
+if grep -nE "wooagent_companion_register_debug_route|'/source'|'/selftest'|Reflection(Class|Function)|file_get_contents|set_error_handler" "$MAIN_FILE"; then
 	fail "internal debug/source markers remain in the main plugin file"
 fi
 
-echo "Checking 0.4.1 version and updater metadata..."
-require_text "$MAIN_FILE" "Version:           0.4.1" "plugin header is not 0.4.1"
-require_text "$MAIN_FILE" "define( 'WOOAGENT_COMPANION_VERSION', '0.4.1' );" "plugin version constant is not 0.4.1"
-require_text "$README_FILE" "Stable tag: 0.4.1" "plugin readme stable tag is not 0.4.1"
-require_text "$ROOT_README" 'WOOAGENT_VERSION=v0.4.1' "root README version pin is not v0.4.1"
+echo "Checking 0.4.2 version and updater metadata..."
+require_text "$MAIN_FILE" "Version:           0.4.2" "plugin header is not 0.4.2"
+require_text "$MAIN_FILE" "define( 'WOOAGENT_COMPANION_VERSION', '0.4.2' );" "plugin version constant is not 0.4.2"
+require_text "$README_FILE" "Stable tag: 0.4.2" "plugin readme stable tag is not 0.4.2"
+require_text "$ROOT_README" 'WOOAGENT_VERSION=v0.4.2' "root README version pin is not v0.4.2"
 require_text "$UPDATE_FILE" "https://github.com/Automattic/wooagent-os/" "updater repository changed"
 require_text "$UPDATE_FILE" "'wooagent-companion'" "updater slug changed"
 require_text "$UPDATE_FILE" "'/^wooagent-companion\.zip$/'" "updater does not select the exact Companion zip"
@@ -117,7 +117,7 @@ required_entries=(
 )
 
 for entry in "${required_entries[@]}"; do
-	if ! rg -Fxq "$entry" "$ENTRY_LIST"; then
+	if ! grep -Fxq -- "$entry" "$ENTRY_LIST"; then
 		fail "archive is missing required entry: $entry"
 	fi
 done

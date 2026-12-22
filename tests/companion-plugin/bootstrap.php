@@ -15,6 +15,8 @@ $GLOBALS['wooagent_test_users']           = array();
 $GLOBALS['wooagent_test_routes']          = array();
 $GLOBALS['wooagent_test_abilities']       = array();
 $GLOBALS['wooagent_test_caps']            = array();
+$GLOBALS['wooagent_test_object_caps']     = array();
+$GLOBALS['wooagent_test_posts']           = array();
 $GLOBALS['wooagent_test_current_user_id'] = 0;
 $GLOBALS['wooagent_test_failures']        = 0;
 
@@ -79,6 +81,8 @@ function wooagent_test_reset(): void {
 	$GLOBALS['wooagent_test_routes']          = array();
 	$GLOBALS['wooagent_test_abilities']       = array();
 	$GLOBALS['wooagent_test_caps']            = array();
+	$GLOBALS['wooagent_test_object_caps']     = array();
+	$GLOBALS['wooagent_test_posts']           = array();
 	$GLOBALS['wooagent_test_current_user_id'] = 0;
 	unset( $_SERVER['REMOTE_ADDR'], $_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] );
 }
@@ -185,8 +189,22 @@ function get_users( $args = array() ): array {
 	return array_map( 'intval', $user_ids );
 }
 
-function current_user_can( $capability ): bool {
+function current_user_can( $capability, ...$args ): bool {
+	if ( $args ) {
+		return ! empty( $GLOBALS['wooagent_test_object_caps'][ $capability ][ $args[0] ] );
+	}
 	return ! empty( $GLOBALS['wooagent_test_caps'][ $capability ] );
+}
+
+function get_post_type( $post_id ) {
+	return $GLOBALS['wooagent_test_posts'][ $post_id ]['type'] ?? false;
+}
+
+function wp_get_post_parent_id( $post_id ) {
+	if ( ! isset( $GLOBALS['wooagent_test_posts'][ $post_id ] ) ) {
+		return false;
+	}
+	return (int) ( $GLOBALS['wooagent_test_posts'][ $post_id ]['parent'] ?? 0 );
 }
 
 function sanitize_text_field( $value ): string {
