@@ -38,6 +38,32 @@ describe('chat links', () => {
     expect(shownTimes(container, ADDRESS)).toBe(1);
   });
 
+  function expectIsolatedLeftToRight(element: HTMLElement) {
+    expect(element).toHaveAttribute('dir', 'ltr');
+    expect(element.style.unicodeBidi).toBe('isolate');
+  }
+
+  it('keeps the address after a label left to right', () => {
+    render(<A href={ADDRESS}>Your store</A>);
+
+    expectIsolatedLeftToRight(screen.getByText(ADDRESS));
+  });
+
+  it.each([undefined, ADDRESS])(
+    'keeps the address left to right when the label is %o',
+    (label) => {
+      render(<A href={ADDRESS}>{label}</A>);
+
+      expectIsolatedLeftToRight(screen.getByRole('link'));
+    },
+  );
+
+  it('leaves the direction of a written label alone', () => {
+    render(<A href={ADDRESS}>Your store</A>);
+
+    expect(screen.getByRole('link')).not.toHaveAttribute('dir');
+  });
+
   it('shows the address once when the label is the address', () => {
     const { container } = render(<A href={ADDRESS}>{ADDRESS}</A>);
 

@@ -31,10 +31,13 @@ function textOf(node: ReactNode): string {
   return textOf(node.props.children);
 }
 
+// An address reads left to right, whatever direction the text around it takes.
+const ADDRESS_DIRECTION = { dir: 'ltr', unicodeBidi: 'isolate' } as const;
+
 // CUSTOM: markdown link with its address. (a) WPDS Link draws the link but has
 // no variant that also shows where it goes. (b) The full address follows the
-// label as secondary text, and an address that isn't http or https gets no
-// link. (c) DESIGN.md, AskAgentDrawer.
+// label as secondary text, set left to right and isolated from the label, and
+// an address that isn't http or https gets no link. (c) DESIGN.md, AskAgentDrawer.
 function ChatLink({ href, children }: ComponentPropsWithoutRef<'a'>) {
   const url = safeHttpUrl(href);
   if (!url) return <>{children}</>;
@@ -48,7 +51,13 @@ function ChatLink({ href, children }: ComponentPropsWithoutRef<'a'>) {
         href={url}
         openInNewTab
         rel="noopener noreferrer"
-        style={{ overflowWrap: 'anywhere' }}
+        dir={labelIsAddress ? ADDRESS_DIRECTION.dir : undefined}
+        style={{
+          overflowWrap: 'anywhere',
+          unicodeBidi: labelIsAddress
+            ? ADDRESS_DIRECTION.unicodeBidi
+            : undefined,
+        }}
       >
         {labelIsAddress ? url : children}
       </Link>
@@ -57,7 +66,9 @@ function ChatLink({ href, children }: ComponentPropsWithoutRef<'a'>) {
           {' '}
           <Text
             variant="body-sm"
+            dir={ADDRESS_DIRECTION.dir}
             style={{
+              unicodeBidi: ADDRESS_DIRECTION.unicodeBidi,
               color: 'var(--wpds-color-foreground-content-neutral-weak)',
               overflowWrap: 'anywhere',
             }}

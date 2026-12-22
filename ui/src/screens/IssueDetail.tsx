@@ -1173,6 +1173,7 @@ function PriceIssueView(props: PriceViewProps) {
           busy={props.busy as 'approve' | 'reject' | null}
           disabled={!props.reviewable}
           priceSummary={summary}
+          priceTargetField={proposal.targetField}
           reversible
           onApprove={props.onApprove}
           onReject={props.onReject}
