@@ -180,9 +180,9 @@ export default function Step1Daemon({ onConnected }: Props) {
             <Stack direction="column" gap="sm">
               <Text variant="heading-md">Run WooAgent locally</Text>
               <Text variant="body-sm" style={MUTED}>
-                Found WooAgent OS at <code>{mode.daemonUrl}</code>. Paste the
-                auth token printed by <code>wooagent run</code> in your
-                terminal.
+                Found WooAgent OS at <code>{mode.daemonUrl}</code>. Paste an
+                auth token. To create one, run{' '}
+                <code>wooagent auth token create</code> in your terminal.
               </Text>
             </Stack>
 
@@ -232,9 +232,9 @@ export default function Step1Daemon({ onConnected }: Props) {
           <Stack direction="column" gap="sm">
             <Text variant="heading-md">Run WooAgent locally</Text>
             <Text variant="body-sm" style={MUTED}>
-              WooAgent OS runs locally on your machine. Paste the URL and
-              auth token from your terminal — both are printed when you run{' '}
-              <code>wooagent run</code>.
+              WooAgent OS runs locally on your machine. Paste its URL and an
+              auth token. To create a token, run{' '}
+              <code>wooagent auth token create</code> in your terminal.
             </Text>
           </Stack>
 

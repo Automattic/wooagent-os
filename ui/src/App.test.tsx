@@ -142,7 +142,9 @@ describe('App sign-in screen', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       `${window.location.origin}/v1/health`,
     );
-    expect(screen.getByText(window.location.origin)).toBeInTheDocument();
+    expect(screen.getByText(window.location.origin).parentElement).toHaveTextContent(
+      `Found WooAgent OS at ${window.location.origin}. Paste an auth token. To create one, run wooagent auth token create in your terminal.`,
+    );
     expect(screen.queryByText('Connect store')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', SIGN_IN_HEADING)).not.toBeInTheDocument();
   });
