@@ -85,17 +85,24 @@ func stdoutIsTTY() bool {
 	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }
 
+// openerCommand builds the command that starts a browser.
+func openerCommand(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	detach(cmd)
+	return cmd
+}
+
 // openBrowser opens path with the desktop's default handler. It doesn't wait
 // for the handler to exit.
 func openBrowser(path string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", path)
+		cmd = openerCommand("open", path)
 	case "linux":
-		cmd = exec.Command("xdg-open", path)
+		cmd = openerCommand("xdg-open", path)
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+		cmd = openerCommand("rundll32", "url.dll,FileProtocolHandler", path)
 	default:
 		return fmt.Errorf("opening a browser isn't supported on %s", runtime.GOOS)
 	}
