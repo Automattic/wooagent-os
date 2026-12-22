@@ -256,6 +256,6 @@ func pairURL(storeURL, action, code string) (string, error) {
 }
 
 func statusError(prefix string, res *http.Response) error {
-	body, _ := httpbody.ReadTruncated(res.Body, 512)
+	body, _ := httpbody.ReadTruncated(res.Body, httpbody.ErrorMax)
 	return fmt.Errorf("%s: %d %s: %s", prefix, res.StatusCode, http.StatusText(res.StatusCode), mcp.Excerpt(string(body)))
 }

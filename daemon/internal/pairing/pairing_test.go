@@ -52,3 +52,23 @@ func TestVerifyDevice_StoreErrorPageIsReadable(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// The page's sentence comes after a stylesheet longer than 512 bytes.
+func TestVerifyDevice_LargeErrorPageKeepsItsSentence(t *testing.T) {
+	page := "<html><head><style>" + strings.Repeat(".a{color:red}", 100) +
+		"</style></head><body><p>This site is disabled.</p></body></html>"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(page))
+	}))
+	t.Cleanup(ts.Close)
+
+	err := NewClient().VerifyDevice(context.Background(), ts.URL, "token")
+
+	if err == nil || !strings.Contains(err.Error(), "This site is disabled.") {
+		t.Fatalf("want the page's sentence, got %v", err)
+	}
+	if strings.Contains(err.Error(), "color:red") {
+		t.Errorf("error carries the stylesheet: %v", err)
+	}
+}
