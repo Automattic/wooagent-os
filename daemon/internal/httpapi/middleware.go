@@ -25,10 +25,10 @@ func (s *Server) bearerAuth(next http.Handler) http.Handler {
 			token = strings.TrimPrefix(header, "Bearer ")
 		}
 		// EventSource fallback (DSGWOO-1356): the browser EventSource
-		// API can't set custom headers, so SSE routes accept the
-		// session token via ?token= query as well. Header still wins
-		// when both are present.
-		if token == "" {
+		// API can't set custom headers, so the ask events stream, and
+		// only that route, accepts the session token via ?token= query
+		// as well. Header still wins when both are present.
+		if token == "" && r.Method == http.MethodGet && r.URL.Path == "/v1/ask/events" {
 			token = r.URL.Query().Get("token")
 		}
 		if token == "" {
