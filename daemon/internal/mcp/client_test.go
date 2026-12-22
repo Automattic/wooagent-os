@@ -327,3 +327,19 @@ func TestInitialize_ConcurrentCallersSerialize(t *testing.T) {
 		t.Errorf("session id = %q, want the-one-session", got)
 	}
 }
+
+func TestCallTool_DecodeErrorOmitsBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "Warning: Undefined variable in plugin.php on line 3\n"+
+			`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"canary@example.test"}]}}`)
+	}))
+	defer ts.Close()
+
+	_, err := NewClient(Config{Endpoint: ts.URL}).CallTool(context.Background(), ToolExecuteAbility, map[string]any{})
+	if !errors.Is(err, ErrTransport) {
+		t.Fatalf("want ErrTransport, got %v", err)
+	}
+	if strings.Contains(err.Error(), "canary@example.test") {
+		t.Errorf("error carries the response body: %v", err)
+	}
+}

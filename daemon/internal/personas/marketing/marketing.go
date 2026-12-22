@@ -629,14 +629,14 @@ func callAbilityInner(ctx context.Context, c *mcp.Client, ability string, params
 	}
 	var env abilityEnvelope
 	if err := json.Unmarshal([]byte(res.Content[0].Text), &env); err != nil {
-		return fmt.Errorf("decode envelope (%s): %w body=%s", ability, err, res.Content[0].Text)
+		return fmt.Errorf("decode envelope (%s): %w", ability, err)
 	}
 	if !env.Success {
 		return fmt.Errorf("ability %s failed: %s", ability, env.Error)
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
-			return fmt.Errorf("decode data (%s): %w body=%s", ability, err, string(env.Data))
+			return fmt.Errorf("decode data (%s): %w", ability, err)
 		}
 	}
 	return nil

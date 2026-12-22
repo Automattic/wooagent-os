@@ -76,8 +76,9 @@ func loadDefaultModelProvider(ctx context.Context, db *sql.DB) (*defaultModelPro
 //   - kind=openai    → OpenAIAPIKey, OpenAIModel; OpenAIAPIBase only when
 //     the row has an endpoint set
 //   - kind=ollama    → OpenAIAPIBase = endpoint, OpenAIModel = default_model.
-//     Ollama is OpenAI-compatible at the persona's adapter layer; the row
-//     carries no API key, so OpenAIAPIKey stays at whatever the env supplied.
+//     Ollama is OpenAI-compatible at the persona's adapter layer and takes no
+//     API key, so OpenAIAPIKey is cleared: an env-supplied key is not sent to
+//     the Ollama endpoint.
 //
 // Errors loading the row or resolving its secret are non-fatal: log and fall
 // back to env vars so a misconfigured row doesn't bench the whole fleet.
@@ -121,6 +122,7 @@ func resolvePersonaEnv(ctx context.Context, db *sql.DB, sec secrets.Store, base 
 	case "ollama":
 		env.OpenAIAPIBase = mp.Endpoint
 		env.OpenAIModel = mp.DefaultModel
+		env.OpenAIAPIKey = ""
 	default:
 		fmt.Fprintf(out, "→ model provider %s: unknown kind %q; using env vars\n", mp.ID, mp.Kind)
 		return warnIfEnvOnly(base, out)
