@@ -129,6 +129,11 @@ async function chooseToken() {
   return screen.findByLabelText('Auth token');
 }
 
+const foundSentence = (url: string) =>
+  `Found WooAgent OS at ${url}. Paste an auth token. To create one, run wooagent auth token create in your terminal.`;
+const MANUAL_SENTENCE =
+  'WooAgent OS runs locally on your machine. Paste its URL and an auth token. To create a token, run wooagent auth token create in your terminal.';
+
 describe('App sign-in screen', () => {
   it('shows when the daemon served the page and there is no connection', async () => {
     window.__WOOAGENT_EMBEDDED__ = true;
@@ -165,9 +170,7 @@ describe('App sign-in screen', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       `${window.location.origin}/v1/health`,
     );
-    expect(screen.getByText(window.location.origin).parentElement).toHaveTextContent(
-      `Found WooAgent OS at ${window.location.origin}. Paste an auth token. To create one, run wooagent auth token create in your terminal.`,
-    );
+    expect(screen.getByText(foundSentence(window.location.origin))).toBeInTheDocument();
     expect(screen.queryByText('Connect store')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', SIGN_IN_HEADING)).not.toBeInTheDocument();
   });
@@ -377,5 +380,71 @@ describe('App after connecting with a token', () => {
       await screen.findByRole('button', { name: 'Open menu' }),
     ).toBeInTheDocument();
     expect([...renderedSteps]).toEqual([]);
+  });
+});
+
+describe('Token form', () => {
+  const EMBEDDED = 'Sign in with a token';
+  const LOCAL = 'Run WooAgent locally';
+
+  it.each([
+    ['in the embedded UI', true, EMBEDDED, LOCAL],
+    ['outside the embedded UI', false, LOCAL, EMBEDDED],
+  ])('words the detected form %s', async (_name, embedded, heading, other) => {
+    window.__WOOAGENT_EMBEDDED__ = embedded;
+    stubDaemonRejectingTokens('unused');
+
+    renderApp();
+    if (embedded) await chooseToken();
+    else await screen.findByLabelText('Auth token');
+
+    const url = embedded ? window.location.origin : 'http://localhost:7777';
+    expect(screen.getByText(heading)).toBeInTheDocument();
+    expect(screen.queryByText(other)).not.toBeInTheDocument();
+    expect(screen.getByText(foundSentence(url))).toBeInTheDocument();
+    expect(document.querySelector('code')).toBeNull();
+  });
+
+  it.each([
+    ['in the embedded UI', true, EMBEDDED, LOCAL],
+    ['outside the embedded UI', false, LOCAL, EMBEDDED],
+  ])('words the manual form %s', async (_name, embedded, heading, other) => {
+    window.__WOOAGENT_EMBEDDED__ = embedded;
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+
+    renderApp();
+    if (embedded) await chooseToken();
+    else await screen.findByLabelText('Auth token');
+
+    expect(screen.getByText(heading)).toBeInTheDocument();
+    expect(screen.queryByText(other)).not.toBeInTheDocument();
+    expect(screen.getByText(MANUAL_SENTENCE)).toBeInTheDocument();
+    expect(document.querySelector('code')).toBeNull();
+  });
+
+  it('uses the same heading for a saved connection in the embedded UI', async () => {
+    window.__WOOAGENT_EMBEDDED__ = true;
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ daemonUrl: 'http://daemon.test', token: 'token-123' }),
+    );
+    // The daemon is unreachable while the app loads and back for the form.
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn(async () => jsonResponse({ status: 'ok' }))
+        .mockRejectedValueOnce(new Error('offline')),
+    );
+
+    renderApp();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use a token instead' }),
+    );
+
+    expect(
+      await screen.findByRole('button', { name: 'Continue' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(EMBEDDED)).toBeInTheDocument();
+    expect(screen.queryByText(LOCAL)).not.toBeInTheDocument();
   });
 });

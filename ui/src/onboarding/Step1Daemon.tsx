@@ -28,8 +28,11 @@ const MUTED = { color: 'var(--wpds-color-foreground-content-neutral-weak)' } as 
 
 export default function Step1Daemon({ onConnected }: Props) {
   const [mode, setMode] = useState<Mode>({ kind: 'detecting' });
+  const embedded = isEmbedded();
   // A page the daemon served knows the daemon's address: its own origin.
-  const defaultUrl = isEmbedded() ? window.location.origin : DEFAULT_URL;
+  const defaultUrl = embedded ? window.location.origin : DEFAULT_URL;
+  // The embedded UI gets here from the sign-in screen's token option.
+  const heading = embedded ? 'Sign in with a token' : 'Run WooAgent locally';
   const [daemonUrl, setDaemonUrl] = useState(defaultUrl);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
@@ -114,7 +117,7 @@ export default function Step1Daemon({ onConnected }: Props) {
         <Card.Content>
           <Stack direction="column" gap="lg">
             <Stack direction="column" gap="sm">
-              <Text variant="heading-md">Run WooAgent locally</Text>
+              <Text variant="heading-md">{heading}</Text>
               <Text variant="body-sm" style={MUTED}>
                 We found an existing connection in this browser. Continue
                 with it, or connect to a different one.
@@ -178,11 +181,10 @@ export default function Step1Daemon({ onConnected }: Props) {
         <Card.Content>
           <Stack direction="column" gap="lg">
             <Stack direction="column" gap="sm">
-              <Text variant="heading-md">Run WooAgent locally</Text>
+              <Text variant="heading-md">{heading}</Text>
               <Text variant="body-sm" style={MUTED}>
-                Found WooAgent OS at <code>{mode.daemonUrl}</code>. Paste an
-                auth token. To create one, run{' '}
-                <code>wooagent auth token create</code> in your terminal.
+                Found WooAgent OS at {mode.daemonUrl}. Paste an auth token. To
+                create one, run wooagent auth token create in your terminal.
               </Text>
             </Stack>
 
@@ -230,11 +232,11 @@ export default function Step1Daemon({ onConnected }: Props) {
       <Card.Content>
         <Stack direction="column" gap="lg">
           <Stack direction="column" gap="sm">
-            <Text variant="heading-md">Run WooAgent locally</Text>
+            <Text variant="heading-md">{heading}</Text>
             <Text variant="body-sm" style={MUTED}>
               WooAgent OS runs locally on your machine. Paste its URL and an
-              auth token. To create a token, run{' '}
-              <code>wooagent auth token create</code> in your terminal.
+              auth token. To create a token, run wooagent auth token create in
+              your terminal.
             </Text>
           </Stack>
 
