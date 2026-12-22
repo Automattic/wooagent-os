@@ -455,7 +455,7 @@ func buildAskConfig(env personas.Env, st *store.Store, sch *scheduler.Scheduler,
 	salesSupportTools = append(salesSupportTools,
 		&asktools.ListOrdersTool{MCP: mcpClient},
 		&asktools.GetOrderTool{MCP: mcpClient},
-		&asktools.ProduceReplyDraftTool{DB: st.DB},
+		&asktools.ProduceReplyDraftTool{DB: st.DB, MCP: mcpClient},
 	)
 
 	return httpapi.AskConfig{

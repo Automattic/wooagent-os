@@ -149,23 +149,18 @@ func (h *GetOrderTool) Execute(ctx context.Context, raw json.RawMessage) (string
 // ProduceReplyDraftTool writes a Sales Support customer-reply draft
 // proposal. Mirrors the cadence-mode `customer_reply_draft` proposal
 // shape so the board renders chat-mode and cadence-mode drafts
-// identically. The model supplies the body in chat; this tool is a
-// pure writer.
+// identically. The model supplies the order id and the text; the order
+// details and the recipient are read from the store.
 type ProduceReplyDraftTool struct {
-	DB *sql.DB
+	DB  *sql.DB
+	MCP *mcp.Client
 }
 
 type produceReplyDraftInput struct {
-	OrderID      int    `json:"order_id"`
-	OrderNumber  string `json:"order_number,omitempty"`
-	OrderStatus  string `json:"order_status,omitempty"`
-	OrderTotal   string `json:"order_total,omitempty"`
-	OrderCurrency string `json:"order_currency,omitempty"`
-	CustomerEmail string `json:"customer_email,omitempty"`
-	CustomerName string `json:"customer_name,omitempty"`
-	NoteType     string `json:"note_type"`
-	SubjectHint  string `json:"subject_hint"`
-	Body         string `json:"body"`
+	OrderID     int    `json:"order_id"`
+	NoteType    string `json:"note_type"`
+	SubjectHint string `json:"subject_hint"`
+	Body        string `json:"body"`
 }
 
 var allowedNoteTypes = map[string]bool{
@@ -179,8 +174,8 @@ func (h *ProduceReplyDraftTool) Definition() anthropic.ToolDef {
 	return anthropic.ToolDef{
 		Name: "produce_reply_draft",
 		Description: "Create a customer-reply draft proposal on the board. " +
-			"Call after `get_order` so order_id/number/status/total/customer " +
-			"reflect the real order. `note_type` is one of " +
+			"Call after `get_order` to get the order_id. The order details and " +
+			"the recipient are filled in from the order. `note_type` is one of " +
 			"shipping_update | refund_apology | product_question | general_followup. " +
 			"`body` is 3-6 short sentences in your voice. `subject_hint` is " +
 			"the suggested email subject. Returns proposal_id; surface as " +
@@ -189,14 +184,8 @@ func (h *ProduceReplyDraftTool) Definition() anthropic.ToolDef {
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"order_id":      { "type": "integer" },
-				"order_number":  { "type": "string" },
-				"order_status":  { "type": "string" },
-				"order_total":   { "type": "string" },
-				"order_currency":{ "type": "string" },
-				"customer_email":{ "type": "string" },
-				"customer_name": { "type": "string" },
-				"note_type":     {
+				"order_id":  { "type": "integer" },
+				"note_type": {
 					"type": "string",
 					"enum": ["shipping_update", "refund_apology", "product_question", "general_followup"]
 				},
@@ -211,6 +200,9 @@ func (h *ProduceReplyDraftTool) Definition() anthropic.ToolDef {
 func (h *ProduceReplyDraftTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 	if h.DB == nil {
 		return "", errors.New("produce_reply_draft: DB not configured")
+	}
+	if h.MCP == nil {
+		return "", errors.New("produce_reply_draft: MCP client not configured")
 	}
 	var in produceReplyDraftInput
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -228,7 +220,20 @@ func (h *ProduceReplyDraftTool) Execute(ctx context.Context, raw json.RawMessage
 	if strings.TrimSpace(in.Body) == "" {
 		return "", errors.New("body is required")
 	}
-	orderRef := in.OrderNumber
+	var order orderctx.Order
+	if err := callAskAbility(ctx, h.MCP, "wooagent-orders/get", map[string]any{"id": in.OrderID}, &order); err != nil {
+		return "", err
+	}
+	if order.ID != in.OrderID {
+		return "", fmt.Errorf("produce_reply_draft: the store did not return order %d", in.OrderID)
+	}
+	customerName := "the customer"
+	if strings.TrimSpace(order.BillingName) != "" {
+		customerName = order.BillingName
+	} else if strings.TrimSpace(order.ShippingName) != "" {
+		customerName = order.ShippingName
+	}
+	orderRef := order.Number
 	if orderRef == "" {
 		orderRef = fmt.Sprintf("%d", in.OrderID)
 	}
@@ -237,13 +242,13 @@ func (h *ProduceReplyDraftTool) Execute(ctx context.Context, raw json.RawMessage
 		"Drafted by Sales Support agent (chat) for order #%s.", orderRef,
 	)
 	target := map[string]any{
-		"order_id":       in.OrderID,
-		"order_number":   in.OrderNumber,
-		"order_status":   in.OrderStatus,
-		"order_total":    in.OrderTotal,
-		"order_currency": in.OrderCurrency,
-		"customer_email": in.CustomerEmail,
-		"customer_name":  in.CustomerName,
+		"order_id":       order.ID,
+		"order_number":   order.Number,
+		"order_status":   order.Status,
+		"order_total":    order.Total,
+		"order_currency": order.Currency,
+		"customer_email": order.CustomerEmail,
+		"customer_name":  customerName,
 		"note_type":      in.NoteType,
 		"subject_hint":   in.SubjectHint,
 	}
