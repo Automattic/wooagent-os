@@ -182,7 +182,9 @@ func (s *Server) buildRouter() chi.Router {
 	// `wooagent run` serves a working app at `/` without a separate UI
 	// process. The Vite dev server on :5173 still works in parallel —
 	// CORS above permits any origin.
-	uiHandler := uiassets.Handler()
+	uiHandler := uiassets.Handler(func(ctx context.Context) string {
+		return store.CurrentStoreURL(ctx, s.store.DB)
+	})
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			writeError(w, http.StatusNotFound, "not_found", "no route matches")

@@ -20,9 +20,12 @@ package uiassets
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"io/fs"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -41,9 +44,13 @@ var embedded embed.FS
 // running from the daemon. The page carries no credentials: the UI signs in
 // through POST /v1/session.
 //
+// The page may load images from the daemon itself and from the paired store,
+// whose URL storeURL returns ("" when nothing is paired). It is called each
+// time the page is served, so pairing shows up on the next page load.
+//
 // Caller mounts this last on the chi router (typically as the NotFound
 // handler) so registered API routes win.
-func Handler() http.Handler {
+func Handler(storeURL func(context.Context) string) http.Handler {
 	subFS, err := fs.Sub(embedded, "dist")
 	if err != nil {
 		panic("uiassets: dist/ not embedded — did the build copy ui/dist into the embed dir?")
@@ -58,26 +65,58 @@ func Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The UI is not meant to be embedded in a frame on any page.
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", basePolicy)
 
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			http.NotFound(w, r)
 			return
 		}
 
-		if r.URL.Path == "/" || r.URL.Path == "" {
+		servePage := func() {
+			w.Header().Set("Content-Security-Policy", pagePolicy(storeURL(r.Context())))
 			serveIndex(w, page)
+		}
+
+		if r.URL.Path == "/" || r.URL.Path == "" {
+			servePage()
 			return
 		}
 
 		clean := strings.TrimPrefix(r.URL.Path, "/")
 		info, err := fs.Stat(subFS, clean)
 		if err != nil || info.IsDir() {
-			serveIndex(w, page)
+			servePage()
 			return
 		}
 		fileServer.ServeHTTP(w, r)
 	})
+}
+
+// basePolicy keeps the UI out of frames and limits images to the daemon's own.
+const basePolicy = "frame-ancestors 'none'; img-src 'self' data:"
+
+// hostName matches the host names that may be written into the policy.
+var hostName = regexp.MustCompile(`^[A-Za-z0-9.-]+$`)
+
+// pagePolicy is basePolicy plus the store's own origin and, for stores whose
+// images are served by the WordPress.com image CDN, the CDN paths for its
+// host name. A store URL that isn't a plain http or https one adds nothing.
+func pagePolicy(storeURL string) string {
+	u, err := url.Parse(storeURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !hostName.MatchString(u.Hostname()) {
+		return basePolicy
+	}
+	// CSP matches paths case-sensitively, and the CDN paths hold the host name.
+	host := strings.ToLower(u.Hostname())
+	origin := u.Scheme + "://" + host
+	if port := u.Port(); port != "" {
+		origin += ":" + port
+	}
+	policy := basePolicy + " " + origin
+	for _, cdn := range []string{"i0", "i1", "i2"} {
+		policy += " https://" + cdn + ".wp.com/" + host + "/"
+	}
+	return policy
 }
 
 func serveIndex(w http.ResponseWriter, indexHTML []byte) {

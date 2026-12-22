@@ -38,6 +38,7 @@ import {
 } from './api/client';
 import { useIsMobile } from './lib/useMediaQuery';
 import { AskAgentProvider } from './lib/askAgent';
+import { openBoard } from './lib/navigation';
 
 // Mirror of AUTH_NOTICE_FLAG in api/client.ts. Kept inline (rather than
 // imported) because the flag is a private state-machine detail of the
@@ -154,12 +155,6 @@ export default function App({ signinFailed = false }: AppProps) {
     })();
   }, [checkSetup]);
 
-  // Re-probe completion when the operator finishes the flow. Step 5's
-  // "Open the kanban" calls onComplete() which lands here.
-  const markOnboardingComplete = useCallback(() => {
-    setOnboardingComplete(true);
-  }, []);
-
   // Refresh shared board state whenever a connection lands or an issue
   // changes status. Both the kanban (issues + batches) and the sidebar's
   // "Marketing N in review" badge consume this. Batches load best-effort
@@ -244,7 +239,9 @@ export default function App({ signinFailed = false }: AppProps) {
       <OnboardingRoutes
         connection={connection}
         onConnected={connect}
-        onComplete={markOnboardingComplete}
+        // A new page load: the page's image policy is set when it is served,
+        // and the store may have been paired since.
+        onComplete={openBoard}
       />
     );
   }

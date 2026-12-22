@@ -123,6 +123,38 @@ func TestSession_DatabaseErrorIsNotAnExpiredLink(t *testing.T) {
 	}
 }
 
+func TestPagePolicy_FollowsPairedStore(t *testing.T) {
+	ts, am, _ := newAuthRig(t)
+	policy := func() string {
+		t.Helper()
+		res, err := http.Get(ts.URL + "/")
+		if err != nil {
+			t.Fatalf("get /: %v", err)
+		}
+		res.Body.Close()
+		return res.Header.Get("Content-Security-Policy")
+	}
+
+	const base = "frame-ancestors 'none'; img-src 'self' data:"
+	if got := policy(); got != base {
+		t.Errorf("before pairing: %q, want %q", got, base)
+	}
+
+	if _, err := am.DB.Exec(
+		`INSERT INTO stores (id, url, mcp_endpoint, status, paired_at, created_at, updated_at)
+		 VALUES ('store_1', 'https://shop.example', 'https://shop.example/mcp', 'paired',
+		         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+	); err != nil {
+		t.Fatalf("pair store: %v", err)
+	}
+
+	want := base + " https://shop.example https://i0.wp.com/shop.example/" +
+		" https://i1.wp.com/shop.example/ https://i2.wp.com/shop.example/"
+	if got := policy(); got != want {
+		t.Errorf("after pairing: %q, want %q", got, want)
+	}
+}
+
 func TestPage_NeverContainsToken(t *testing.T) {
 	ts, _, token := newAuthRig(t)
 
