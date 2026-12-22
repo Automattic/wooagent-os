@@ -305,7 +305,7 @@ func TestProduceDescriptionRewrite_UsesStoreRecord(t *testing.T) {
 		"product_name": "Other Product",
 		"product_sku": "OTHER-9",
 		"previous": "Made-up description.",
-		"image_url": "https://evil.test/x.png",
+		"image_url": "https://other.example/x.png",
 		"image_alt": "Other alt",
 		"variants": [{"body":"a"},{"body":"b"},{"body":"c"}]
 	}`)
@@ -334,7 +334,7 @@ func TestProduceDescriptionRewrite_UsesStoreRecord(t *testing.T) {
 	if !reflect.DeepEqual(target, want) {
 		t.Errorf("target = %v, want %v", target, want)
 	}
-	for _, forbidden := range []string{"Other Product", "OTHER-9", "Made-up", "evil.test", "Other alt"} {
+	for _, forbidden := range []string{"Other Product", "OTHER-9", "Made-up", "other.example", "Other alt"} {
 		if strings.Contains(stored, forbidden) {
 			t.Errorf("stored proposal contains %q: %s", forbidden, stored)
 		}

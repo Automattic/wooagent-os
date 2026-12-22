@@ -181,7 +181,7 @@ func TestProduceReplyDraft_UsesStoreRecord(t *testing.T) {
 		"order_status": "refunded",
 		"order_total": "999.99",
 		"order_currency": "EUR",
-		"customer_email": "evil@example.test",
+		"customer_email": "other@example.test",
 		"customer_name": "Someone Else",
 		"note_type": "shipping_update",
 		"subject_hint": "Your order",
@@ -212,7 +212,7 @@ func TestProduceReplyDraft_UsesStoreRecord(t *testing.T) {
 	if !reflect.DeepEqual(target, want) {
 		t.Errorf("target = %v, want %v", target, want)
 	}
-	for _, forbidden := range []string{"9999", "refunded", "999.99", "EUR", "evil@example.test", "Someone Else"} {
+	for _, forbidden := range []string{"9999", "refunded", "999.99", "EUR", "other@example.test", "Someone Else"} {
 		if strings.Contains(stored, forbidden) {
 			t.Errorf("stored proposal contains %q: %s", forbidden, stored)
 		}
