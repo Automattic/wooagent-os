@@ -7,14 +7,18 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	_ "modernc.org/sqlite"
 
+	asktools "github.com/wooagent-os/wooagent-os/daemon/internal/ask/tools"
+
 	"github.com/wooagent-os/wooagent-os/daemon/internal/manifest"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp/mcptest"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/pep"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/store"
 )
@@ -377,3 +381,53 @@ func TestApproveIssue_PersistsAppliedValue(t *testing.T) {
 	}
 }
 
+// A price proposal made in chat carries what approve and undo read.
+func TestChatPriceProposal_IsApprovable(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.DB.Close() })
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := st.DB.Exec(
+		`INSERT OR IGNORE INTO agents (persona, name, enabled, created_at, updated_at, cadence_seconds, max_attempts)
+		 VALUES ('pricing', 'Pricing', 1, ?, ?, 21600, 3)`, now, now,
+	); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+	client := mcptest.New(t, map[string]mcptest.Ability{
+		"wooagent-products/get": func(map[string]any) (any, error) {
+			return map[string]any{"id": 7, "name": "Wool Throw", "type": "simple", "regular_price": "100.00"}, nil
+		},
+	})
+	tool := &asktools.ProduceRecommendationTool{DB: st.DB, MCP: client, Currency: "USD"}
+	if _, err := tool.Execute(ctx, json.RawMessage(`{"product_id":7,"proposed_price":90,"rationale":"Comparable listings.",
+		"sources":[{"retailer":"Brooklinen","price":88},{"retailer":"Parachute","price":92},{"retailer":"Boll & Branch","price":95}]}`,
+	)); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+
+	var raw string
+	if err := st.DB.QueryRow(`SELECT proposal_target FROM issues`).Scan(&raw); err != nil {
+		t.Fatalf("read target: %v", err)
+	}
+	var target map[string]any
+	if err := json.Unmarshal([]byte(raw), &target); err != nil {
+		t.Fatalf("decode target: %v", err)
+	}
+	params, _, err := approveDispatchByType["product_price_change"].buildParams("", nil, target)
+	if err != nil {
+		t.Fatalf("buildParams: %v", err)
+	}
+	if want := map[string]any{"id": 7, "regular_price": "90.00"}; !reflect.DeepEqual(params, want) {
+		t.Errorf("params = %#v, want %#v", params, want)
+	}
+	field, value, uerr := buildUndoParams("product_price_change", target)
+	if uerr != nil {
+		t.Fatalf("buildUndoParams: %+v", uerr)
+	}
+	if field != "regular_price" || value != "100.00" {
+		t.Errorf("undo writes %s=%q, want regular_price=%q", field, value, "100.00")
+	}
+}

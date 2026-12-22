@@ -124,6 +124,15 @@ type productDetail struct {
 	Dimensions       any     `json:"dimensions,omitempty"`
 	AverageRating    float64 `json:"average_rating,omitempty"`
 	RatingCount      int     `json:"rating_count,omitempty"`
+	Type             string  `json:"type,omitempty"`
+	// CostOfGoodsSold is read for the price floor. get_product clears it, so
+	// the model doesn't see it.
+	CostOfGoodsSold costOfGoods `json:"cost_of_goods_sold,omitzero"`
+}
+
+// costOfGoods is the per-unit cost the store reports; 0 means no data.
+type costOfGoods struct {
+	TotalValue float64 `json:"total_value"`
 }
 
 func (h *GetProductTool) Definition() anthropic.ToolDef {
@@ -165,6 +174,8 @@ func (h *GetProductTool) Execute(ctx context.Context, raw json.RawMessage) (stri
 	if err := callAskAbility(ctx, h.MCP, "wooagent-products/get", params, &p); err != nil {
 		return "", err
 	}
+	// The toolbelt is shared with the Marketing agent.
+	p.CostOfGoodsSold = costOfGoods{}
 	return marshalJSON(p)
 }
 

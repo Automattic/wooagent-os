@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -8,9 +9,11 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm/anthropic"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 )
 
 // WebSearchToolDef is the Anthropic server-managed web_search tool spec
@@ -31,22 +34,20 @@ var WebSearchToolDef = anthropic.ToolDef{
 // --------------------------------------------------------- produce_recommendation
 
 // ProduceRecommendationTool writes a Pricing price-change proposal to
-// the board, mirroring the shape the cadence-mode `pricing-benchmark`
-// skill produces. The model supplies current_price, proposed_price,
-// rationale, and sources in chat (after a `web_search` sequence); this
-// tool is a pure writer.
+// the board, with the target shape the cadence-mode `pricing-benchmark`
+// skill produces. The model supplies the product id, proposed_price,
+// rationale, and sources in chat (after a `web_search` sequence); the
+// product details and the price being changed are read from the store.
 type ProduceRecommendationTool struct {
-	DB *sql.DB
+	DB       *sql.DB
+	MCP      *mcp.Client
+	Currency string
 }
 
 type produceRecommendationInput struct {
-	ProductID     int     `json:"product_id"`
-	ProductName   string  `json:"product_name"`
-	ProductSKU    string  `json:"product_sku,omitempty"`
-	Currency      string  `json:"currency,omitempty"`
-	CurrentPrice  float64 `json:"current_price"`
-	ProposedPrice float64 `json:"proposed_price"`
-	Rationale     string  `json:"rationale"`
+	ProductID     int             `json:"product_id"`
+	ProposedPrice float64         `json:"proposed_price"`
+	Rationale     string          `json:"rationale"`
 	Sources       []pricingSource `json:"sources"`
 	// TargetField names which price column the operator is targeting:
 	// "regular_price" (default) or "sale_price". Surfaced in the proposal
@@ -54,8 +55,8 @@ type produceRecommendationInput struct {
 	TargetField string `json:"target_field,omitempty"`
 }
 
-// pricingSource mirrors the shape the cadence-mode Pricing persona
-// records — at least 3 entries with a retailer + URL + observed price.
+// pricingSource is one comparable as the model reports it: at least 3
+// entries with a retailer and an observed price.
 type pricingSource struct {
 	Retailer string  `json:"retailer"`
 	URL      string  `json:"url,omitempty"`
@@ -63,26 +64,36 @@ type pricingSource struct {
 	Price    float64 `json:"price"`
 }
 
+// storedSource is one comparable as stored on the proposal, with the keys
+// the board reads. URL is always present: the board skips a source without
+// one.
+type storedSource struct {
+	URL               string  `json:"url"`
+	Retailer          string  `json:"retailer"`
+	ComparableProduct string  `json:"comparable_product"`
+	ObservedPrice     float64 `json:"observed_price"`
+	Currency          string  `json:"currency"`
+}
+
 func (h *ProduceRecommendationTool) Definition() anthropic.ToolDef {
 	return anthropic.ToolDef{
 		Name: "produce_recommendation",
 		Description: "Create a price-change proposal on the board. Call this " +
-			"after `get_product` (for current_price + currency) and a `web_search` " +
+			"after `get_product` (to resolve product_id) and a `web_search` " +
 			"sequence that produced at least 3 mid-tier comparables. `sources` " +
 			"must contain ≥3 entries with retailer + observed price, spanning at " +
 			"least 2 different retailers (nine SKUs from one retailer is one " +
 			"source, not a benchmark); thinner grounding means decline in chat, " +
-			"don't call this tool. proposed_price must differ from current_price. " +
+			"don't call this tool. The name, SKU, currency and current price are " +
+			"filled in from the store. target_field chooses which price changes; " +
+			"proposed_price must differ from that price and stay within 25% of it. " +
+			"Products with variations and grouped products can't be priced here. " +
 			"`rationale` explains the recommendation in 2-4 sentences. Returns " +
 			"proposal_id; surface as [proposal #<id>] in your one-line chat receipt.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"product_id":     { "type": "integer" },
-				"product_name":   { "type": "string" },
-				"product_sku":    { "type": "string" },
-				"currency":       { "type": "string", "description": "ISO 4217 code, e.g. USD" },
-				"current_price":  { "type": "number" },
 				"proposed_price": { "type": "number" },
 				"rationale":      { "type": "string" },
 				"target_field":   { "type": "string", "enum": ["regular_price", "sale_price"], "default": "regular_price" },
@@ -101,7 +112,7 @@ func (h *ProduceRecommendationTool) Definition() anthropic.ToolDef {
 					}
 				}
 			},
-			"required": ["product_id", "product_name", "current_price", "proposed_price", "rationale", "sources"]
+			"required": ["product_id", "proposed_price", "rationale", "sources"]
 		}`),
 	}
 }
@@ -110,18 +121,15 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	if h.DB == nil {
 		return "", errors.New("produce_recommendation: DB not configured")
 	}
+	if h.MCP == nil {
+		return "", errors.New("produce_recommendation: MCP client not configured")
+	}
 	var in produceRecommendationInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", fmt.Errorf("invalid input: %w", err)
 	}
 	if in.ProductID <= 0 {
 		return "", errors.New("product_id is required (call get_product first to resolve)")
-	}
-	if strings.TrimSpace(in.ProductName) == "" {
-		return "", errors.New("product_name is required")
-	}
-	if in.CurrentPrice <= 0 {
-		return "", errors.New("current_price must be > 0")
 	}
 	if in.ProposedPrice <= 0 {
 		return "", errors.New("proposed_price must be > 0")
@@ -146,49 +154,97 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	if n := distinctSources(in.Sources); n < 2 {
 		return "", fmt.Errorf("sources span only %d distinct retailer(s); need at least 2 different retailers (got %d entries)", n, len(in.Sources))
 	}
+	targetField := strings.TrimSpace(in.TargetField)
+	switch targetField {
+	case "":
+		targetField = "regular_price"
+	case "regular_price", "sale_price":
+	default:
+		return "", fmt.Errorf("invalid target_field %q (expected regular_price or sale_price)", targetField)
+	}
+
+	p, err := fetchProduct(ctx, h.MCP, in.ProductID)
+	if err != nil {
+		return "", err
+	}
+	regular, ok := usablePrice(p.RegularPrice)
+	if !ok || p.Type == "variable" || p.Type == "grouped" {
+		return "", fmt.Errorf("product %d (type %q) has no price of its own, so it can't be priced from chat", p.ID, p.Type)
+	}
+	sale, onSale := usablePrice(p.SalePrice)
+	previous := regular
+	if targetField == "sale_price" && onSale {
+		previous = sale
+	}
+
+	if cost := p.CostOfGoodsSold.TotalValue; cost > 0 && in.ProposedPrice < cost {
+		return "", fmt.Errorf("proposed_price %.2f is below cost of goods %.2f", in.ProposedPrice, cost)
+	}
 	// Match the cadence-mode 25% step cap — defense in depth so a runaway
 	// model can't land a wildly out-of-range proposal.
-	pct := ((in.ProposedPrice - in.CurrentPrice) / in.CurrentPrice) * 100.0
-	if math.Abs(pct) > 25.0+0.01 {
+	pct := ((in.ProposedPrice - previous) / previous) * 100.0
+	if math.IsNaN(pct) || math.IsInf(pct, 0) || math.Abs(pct) > 25.0+0.01 {
 		return "", fmt.Errorf("percent_change %.2f exceeds ±25%% step cap", pct)
 	}
 	// No-op floor — mirrors the cadence-mode no-change skip. A proposal
 	// that rounds to +0.0% in the title leaves the operator nothing to
 	// approve; decline in chat instead of writing it to the board.
 	if math.Abs(pct) < 0.05 {
-		return "", fmt.Errorf("proposed price %.2f equals current %.2f (rounds to +0.0%%); a no-op proposal gives the operator nothing to approve", in.ProposedPrice, in.CurrentPrice)
+		return "", fmt.Errorf("proposed price %.2f equals current %.2f (rounds to +0.0%%); a no-op proposal gives the operator nothing to approve", in.ProposedPrice, previous)
+	}
+	direction := "increase"
+	if in.ProposedPrice < previous {
+		direction = "decrease"
 	}
 
-	targetField := in.TargetField
-	if targetField == "" {
-		targetField = "regular_price"
-	}
-	currency := in.Currency
-	if currency == "" {
-		currency = "USD"
-	}
+	currency := cmp.Or(h.Currency, "USD")
 	saleSuffix := ""
 	if targetField == "sale_price" {
 		saleSuffix = " (sale)"
 	}
 	title := fmt.Sprintf("Price change · %s · %s%.2f → %s%.2f (%+.1f%%)%s",
-		in.ProductName, currencySymbol(currency), in.CurrentPrice,
+		productTitleName(p), currencySymbol(currency), previous,
 		currencySymbol(currency), in.ProposedPrice, pct, saleSuffix)
 	description := fmt.Sprintf(
 		"Drafted by Pricing agent (chat) for product #%d. %d benchmarked sources.",
 		in.ProductID, len(in.Sources),
 	)
 
+	sources := make([]storedSource, 0, len(in.Sources))
+	for _, src := range in.Sources {
+		comparable := src.Title
+		if strings.TrimSpace(comparable) == "" {
+			comparable = src.Retailer
+		}
+		sources = append(sources, storedSource{
+			URL:               src.URL,
+			Retailer:          src.Retailer,
+			ComparableProduct: comparable,
+			ObservedPrice:     src.Price,
+			Currency:          currency,
+		})
+	}
+	// Same keys as the cadence-mode persona's target, which approve, undo and
+	// the board read. "regular_price" holds the value to write, whichever
+	// field target_field names.
 	target := map[string]any{
-		"product_id":     in.ProductID,
-		"product_name":   in.ProductName,
-		"product_sku":    in.ProductSKU,
-		"currency":       currency,
-		"current_price":  in.CurrentPrice,
-		"proposed_price": in.ProposedPrice,
-		"percent_change": math.Round(pct*10) / 10,
-		"target_field":   targetField,
-		"sources":        in.Sources,
+		"product_id":             p.ID,
+		"product_name":           p.Name,
+		"product_sku":            p.SKU,
+		"image_url":              p.ImageURL,
+		"image_alt":              p.ImageAlt,
+		"currency":               currency,
+		"previous_price":         previous,
+		"proposed_price":         in.ProposedPrice,
+		"regular_price":          formatPrice(in.ProposedPrice),
+		"target_field":           targetField,
+		"regular_price_observed": formatPrice(regular),
+		"percent_change":         math.Round(pct*10) / 10,
+		"direction":              direction,
+		"sources":                sources,
+	}
+	if onSale {
+		target["sale_price_observed"] = formatPrice(sale)
 	}
 	dedup := fmt.Sprintf("product:%d", in.ProductID)
 	issueID, err := insertOperatorAskedProposal(ctx, h.DB, "pricing", title, description,
@@ -201,6 +257,21 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 		ProposalID:   issueID,
 		ProposalType: "product_price_change",
 	})
+}
+
+// usablePrice parses a store price string. Blank, non-numeric, non-finite,
+// zero and negative values are not prices.
+func usablePrice(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+// formatPrice is the two-decimal string Woo's update path takes.
+func formatPrice(v float64) string {
+	return strconv.FormatFloat(v, 'f', 2, 64)
 }
 
 // distinctSources counts the unique retailers in the source set, keyed on
