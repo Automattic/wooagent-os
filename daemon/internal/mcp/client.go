@@ -222,7 +222,7 @@ func (c *Client) DiscoverAbilities(ctx context.Context) ([]AbilitySummary, error
 	}
 	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Data != nil {
 		if !envelope.Success {
-			return nil, fmt.Errorf("discover-abilities: %s", envelope.Error)
+			return nil, fmt.Errorf("discover-abilities: %s", Excerpt(envelope.Error))
 		}
 		raw = envelope.Data
 	}
@@ -258,7 +258,7 @@ func (c *Client) GetAbilityInfo(ctx context.Context, name string) (AbilityInfo, 
 	}
 	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Data != nil {
 		if !envelope.Success {
-			return AbilityInfo{}, fmt.Errorf("get-ability-info %s: %s", name, envelope.Error)
+			return AbilityInfo{}, fmt.Errorf("get-ability-info %s: %s", name, Excerpt(envelope.Error))
 		}
 		raw = envelope.Data
 	}
@@ -378,7 +378,7 @@ func (c *Client) callToolOnce(ctx context.Context, name string, args any) (ToolC
 		if len(result.Content) > 0 {
 			msg = result.Content[0].Text
 		}
-		return result, fmt.Errorf("tool %q returned error: %s", name, msg)
+		return result, fmt.Errorf("tool %q returned error: %s", name, Excerpt(msg))
 	}
 	return result, nil
 }
@@ -487,11 +487,12 @@ func wrapTransportError(op string, err error) error {
 }
 
 func wrapEnvelopeError(op, jsonRPCError string) error {
+	// Classify on the full text; the words may sit past the excerpt.
 	lower := strings.ToLower(jsonRPCError)
 	if strings.Contains(lower, "session") && (strings.Contains(lower, "expired") || strings.Contains(lower, "invalid")) {
-		return fmt.Errorf("%s: %w: %s", op, ErrSessionLost, jsonRPCError)
+		return fmt.Errorf("%s: %w: %s", op, ErrSessionLost, Excerpt(jsonRPCError))
 	}
-	return fmt.Errorf("%s: %s", op, jsonRPCError)
+	return fmt.Errorf("%s: %s", op, Excerpt(jsonRPCError))
 }
 
 // handleEnvelopeError wraps a JSON-RPC error message and, if it classifies as

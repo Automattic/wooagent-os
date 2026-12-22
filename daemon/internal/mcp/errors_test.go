@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 // pressable410 is the real body that prompted DSGWOO-1469, trimmed of a few
@@ -196,5 +198,71 @@ func TestStatusError_JSONBodyUnharmed(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not allowed to do that") {
 		t.Errorf("JSON message should survive: %q", err.Error())
+	}
+}
+
+func TestReadableBody_RepeatedWordsIsFast(t *testing.T) {
+	body := strings.Repeat("a ", 4<<20)
+
+	start := time.Now()
+	readableBody(body, 500)
+	elapsed := time.Since(start)
+
+	if elapsed >= time.Second {
+		t.Errorf("readableBody took %s, want under 1s", elapsed)
+	}
+}
+
+func TestReadableBody_CutInsideStyle(t *testing.T) {
+	for _, tag := range []string{"style", "script"} {
+		body := "<p>This site is disabled.</p><" + tag + ">" + strings.Repeat(".a{color:red}", 100<<10/13)
+
+		got := readableBody(body, 500)
+
+		if !strings.Contains(got, "This site is disabled.") || strings.Contains(got, "color:red") {
+			t.Errorf("%s: got %q", tag, got)
+		}
+	}
+}
+
+func TestReadableBody_CutKeepsValidUTF8(t *testing.T) {
+	// The first byte puts the 64 KiB boundary inside a two-byte rune.
+	body := "x" + strings.Repeat("é", 40<<10)
+
+	got := readableBody(body, 1<<20)
+
+	if !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
+		t.Errorf("cut split a rune")
+	}
+	if len(got) != 64<<10-1 {
+		t.Errorf("len=%d, want %d", len(got), 64<<10-1)
+	}
+}
+
+func TestDropLeadingRepeat_Window(t *testing.T) {
+	heading := func(n int) string {
+		words := make([]string, n)
+		for i := range words {
+			words[i] = fmt.Sprintf("w%d", i)
+		}
+		return strings.Join(words, " ")
+	}
+	if got, want := dropLeadingRepeat(heading(32)+" "+heading(32)), heading(32); got != want {
+		t.Errorf("32-word heading not collapsed: %q", got)
+	}
+	long := heading(33) + " " + heading(33)
+	if got := dropLeadingRepeat(long); got != long {
+		t.Errorf("33-word heading changed: %q", got)
+	}
+}
+
+func TestExcerpt(t *testing.T) {
+	for _, plain := range []string{"", "Product not found.", "invalid or expired session"} {
+		if got := Excerpt(plain); got != plain {
+			t.Errorf("Excerpt(%q) = %q, want it unchanged", plain, got)
+		}
+	}
+	if got := len([]rune(Excerpt(strings.Repeat("é", 2000)))); got != 501 {
+		t.Errorf("long input: %d runes, want 500 plus an ellipsis", got)
 	}
 }

@@ -5,9 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -429,5 +431,82 @@ func TestChatPriceProposal_IsApprovable(t *testing.T) {
 	}
 	if field != "regular_price" || value != "100.00" {
 		t.Errorf("undo writes %s=%q, want regular_price=%q", field, value, "100.00")
+	}
+}
+
+// failingAbilityMCP answers every call with an unsuccessful ability envelope.
+type failingAbilityMCP struct{ recordingMCP }
+
+func (*failingAbilityMCP) CallTool(context.Context, string, any) (mcp.ToolCallResult, error) {
+	text := `{"success":false,"error":"` + strings.Repeat("x", 1<<20) + `"}`
+	return mcp.ToolCallResult{Content: []mcp.ContentPart{{Type: "text", Text: text}}}, nil
+}
+
+func TestApproveIssue_LongAbilityErrorIsShortened(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := st.DB.ExecContext(ctx,
+		`INSERT INTO agents(persona, name, enabled, created_at, updated_at) VALUES('pricing', 'Pricing Agent', 1, ?, ?)`,
+		now, now,
+	); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+	lookup, err := manifest.NewLookup(&manifest.Manifest{
+		Version: 1,
+		Entries: []manifest.Entry{{
+			Ability:        "wooagent-products/update",
+			NamespaceOwner: "test",
+			SchemaHash:     manifest.PlaceholderSchemaHash,
+			Scope:          manifest.ScopePropose,
+			Reversibility:  0.6,
+			Personas:       []manifest.Persona{manifest.PersonaPricing},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	s := &Server{store: st, pep: pep.New(lookup, &failingAbilityMCP{}, st.DB, nil)}
+	r := chi.NewRouter()
+	r.Post("/v1/issues", s.handleCreateIssue)
+	r.Post("/v1/issues/{id}/approve", s.handleApproveIssue)
+	ts := httptest.NewServer(r)
+	t.Cleanup(ts.Close)
+
+	res := httpPostJSON(t, ts.URL+"/v1/issues", map[string]any{
+		"title":    "Price change",
+		"persona":  "pricing",
+		"status":   "in_review",
+		"priority": "medium",
+		"proposal": map[string]any{
+			"type":    "product_price_change",
+			"content": "Price change.",
+			"target":  map[string]any{"product_id": 821, "regular_price": "44.99", "proposed_price": 44.99},
+		},
+	})
+	var created struct {
+		Issue struct {
+			ID string `json:"id"`
+		} `json:"issue"`
+	}
+	err = json.NewDecoder(res.Body).Decode(&created)
+	res.Body.Close()
+	if err != nil || created.Issue.ID == "" {
+		t.Fatalf("create issue: status=%d err=%v", res.StatusCode, err)
+	}
+
+	approveRes := httpPostJSON(t, ts.URL+"/v1/issues/"+created.Issue.ID+"/approve", map[string]any{})
+	body, _ := io.ReadAll(approveRes.Body)
+	approveRes.Body.Close()
+
+	if !strings.Contains(string(body), "ability_failed") {
+		t.Fatalf("want ability_failed, got status=%d body of %d bytes", approveRes.StatusCode, len(body))
+	}
+	if len(body) >= 1000 {
+		t.Errorf("response is %d bytes, want under 1000", len(body))
 	}
 }

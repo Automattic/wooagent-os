@@ -16,6 +16,7 @@ import (
 
 	"github.com/wooagent-os/wooagent-os/daemon/internal/activation"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/manifest"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/pep"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/personas"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/personas/lessons"
@@ -895,7 +896,7 @@ func (s *Server) approveOne(ctx context.Context, issueID, variantID string) (app
 	}
 	if !envelope.Success {
 		rollbackClaim()
-		return approveResult{}, &approveError{HTTPStatus: http.StatusBadGateway, Code: "ability_failed", Message: envelope.Error}
+		return approveResult{}, &approveError{HTTPStatus: http.StatusBadGateway, Code: "ability_failed", Message: mcp.Excerpt(envelope.Error)}
 	}
 
 	var appliedArg any = nil

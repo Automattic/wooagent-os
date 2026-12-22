@@ -484,3 +484,16 @@ func TestAnthropicCall_TooLarge(t *testing.T) {
 		t.Errorf("err=%v, want ErrTooLarge", err)
 	}
 }
+
+func TestCall_DecodeErrorOmitsBody(t *testing.T) {
+	c := newTestClient(t, newScripted(t, `canary@example.test {"content":[]}`))
+
+	_, err := c.Call(context.Background(), Request{Messages: []Message{UserMessage("hi")}})
+
+	if err == nil || !strings.Contains(err.Error(), "decode response") {
+		t.Fatalf("want a decode error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "canary") {
+		t.Errorf("error carries the response body: %v", err)
+	}
+}

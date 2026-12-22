@@ -125,7 +125,7 @@ func (c *Client) Call(ctx context.Context, req Request) (*Response, error) {
 
 	var parsed Response
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, fmt.Errorf("anthropic: decode response: %w; body=%s", err, string(raw))
+		return nil, fmt.Errorf("anthropic: decode response (%d bytes): %w", len(raw), err)
 	}
 	if parsed.Error.Type != "" {
 		return nil, llm.NewAPIError(Provider, parsed.Error.Type, parsed.Error.Message)

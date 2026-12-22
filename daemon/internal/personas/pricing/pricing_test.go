@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -902,5 +903,19 @@ func TestApplyComputedChange_Direction(t *testing.T) {
 		if out.Direction != want {
 			t.Errorf("proposed %v: direction = %q, want %q", proposed, out.Direction, want)
 		}
+	}
+}
+
+func TestCallAbility_LongStoreErrorIsShortened(t *testing.T) {
+	c := mcptest.New(t, map[string]mcptest.Ability{
+		"wooagent-products/get": func(map[string]any) (any, error) {
+			return nil, errors.New(strings.Repeat("x", 1<<20))
+		},
+	})
+
+	err := callAbility(context.Background(), c, "wooagent-products/get", nil, nil)
+
+	if err == nil || len(err.Error()) >= 1000 {
+		t.Errorf("want an error under 1000 characters, got %d", len(fmt.Sprint(err)))
 	}
 }

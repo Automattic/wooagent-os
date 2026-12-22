@@ -38,3 +38,17 @@ func TestPoll_TooLarge(t *testing.T) {
 		t.Errorf("err=%v, want ErrTooLarge", err)
 	}
 }
+
+func TestVerifyDevice_StoreErrorPageIsReadable(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("<p>This site is disabled.</p><style>.a{color:red}</style>"))
+	}))
+	t.Cleanup(ts.Close)
+
+	err := NewClient().VerifyDevice(context.Background(), ts.URL, "token")
+
+	if err == nil || !strings.HasSuffix(err.Error(), ": This site is disabled.") {
+		t.Errorf("got %v", err)
+	}
+}

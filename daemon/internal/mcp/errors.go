@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Failure classes for an HTTP-level rejection from the store. The scheduler
@@ -37,6 +38,20 @@ var (
 // this string reaches runs.failure_reason, which the run-log UI renders in
 // a table cell.
 const bodyExcerptMax = 160
+
+// excerptMax caps a store's own error text inside an error message.
+const excerptMax = 500
+
+// readableInputMax is how much of a text readableBody looks at. Error strings
+// inside successful responses can be as large as the response itself.
+const readableInputMax = 64 << 10
+
+// Excerpt reduces a store's error text to a short line of prose.
+//
+// Anything that decides by reading the text must do so before calling it.
+func Excerpt(s string) string {
+	return readableBody(s, excerptMax)
+}
 
 // ReasonBudget is the length an operator-facing failure reason must stay
 // within. It matches LONG_REASON_THRESHOLD in ui/src/lib/runText.ts: past
@@ -108,12 +123,15 @@ var (
 	// Without this, an HTML error page contributes its stylesheet to the
 	// excerpt, which is exactly what made the original 410 unreadable.
 	scriptOrStyleRe = regexp.MustCompile(`(?is)<(script|style)\b[^>]*>.*?</(script|style)>`)
-	tagRe           = regexp.MustCompile(`(?s)<[^>]*>`)
-	wsRe            = regexp.MustCompile(`\s+`)
+	// openScriptOrStyleRe matches a block with no closing tag, which the
+	// input cut can leave behind, through to the end.
+	openScriptOrStyleRe = regexp.MustCompile(`(?is)<(script|style)\b.*`)
+	tagRe               = regexp.MustCompile(`(?s)<[^>]*>`)
+	wsRe                = regexp.MustCompile(`\s+`)
 )
 
 // readableBody reduces a response body to a single line of prose, capped at
-// max runes.
+// max runes. Only the first readableInputMax bytes are read.
 //
 // Hosting-level failures (Pressable, Cloudflare, a WAF) answer with an HTML
 // page whose useful content is one sentence buried in markup — the 410 that
@@ -126,12 +144,13 @@ var (
 // the excerpt is length-capped: 18 characters of restated heading is 18
 // characters the sentence that explains the failure doesn't get.
 func readableBody(body string, max int) string {
-	s := strings.TrimSpace(body)
+	s := strings.TrimSpace(cutUTF8(body, readableInputMax))
 	if s == "" {
 		return ""
 	}
 	if strings.Contains(s, "<") {
 		s = scriptOrStyleRe.ReplaceAllString(s, " ")
+		s = openScriptOrStyleRe.ReplaceAllString(s, " ")
 		s = tagRe.ReplaceAllString(s, " ")
 	}
 	s = strings.TrimSpace(wsRe.ReplaceAllString(s, " "))
@@ -146,6 +165,17 @@ func readableBody(body string, max int) string {
 	return s
 }
 
+// cutUTF8 returns at most n bytes of s without splitting a rune.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // dropLeadingRepeat collapses an immediately-repeated opening phrase:
 // "410 Gone 410 Gone This site is disabled." → "410 Gone This site is
 // disabled."
@@ -153,10 +183,11 @@ func readableBody(body string, max int) string {
 // Longest repeat wins, so "a b a b" collapses to "a b" rather than looping
 // on the single-word case. Only the opening is considered — a phrase
 // recurring later in the text is likely meaningful rather than markup
-// duplication.
+// duplication. A repeated phrase longer than 32 words is left alone, which
+// is far longer than any page heading.
 func dropLeadingRepeat(s string) string {
 	words := strings.Fields(s)
-	for k := len(words) / 2; k >= 1; k-- {
+	for k := min(len(words), 64) / 2; k >= 1; k-- {
 		if slicesEqual(words[:k], words[k:2*k]) {
 			return strings.Join(words[k:], " ")
 		}

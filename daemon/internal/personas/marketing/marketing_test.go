@@ -17,6 +17,7 @@ import (
 
 	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp/mcptest"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/personas"
 )
 
@@ -839,5 +840,37 @@ func TestDraftRewriteOpenAI_TooLarge(t *testing.T) {
 	_, err := draftRewriteOpenAI(context.Background(), server.URL, "key", "model", product{Name: "Throw"}, "skill", nil, draftOpts{})
 	if !errors.Is(err, httpbody.ErrTooLarge) {
 		t.Errorf("err=%v, want ErrTooLarge", err)
+	}
+}
+
+func TestCallAbility_LongStoreErrorIsShortened(t *testing.T) {
+	c := mcptest.New(t, map[string]mcptest.Ability{
+		"wooagent-products/get": func(map[string]any) (any, error) {
+			return nil, errors.New(strings.Repeat("x", 1<<20))
+		},
+	})
+
+	err := callAbility(context.Background(), c, "wooagent-products/get", nil, nil)
+
+	if err == nil || len(err.Error()) >= 1000 {
+		t.Errorf("want an error under 1000 characters, got %d", len(fmt.Sprint(err)))
+	}
+}
+
+type failingLister struct{}
+
+func (failingLister) CallTool(context.Context, string, any) (mcp.ToolCallResult, error) {
+	envelope := `{"success":false,"error":"` + strings.Repeat("x", 1<<20) + `"}`
+	return mcp.ToolCallResult{Content: []mcp.ContentPart{{Text: envelope}}}, nil
+}
+
+func TestListCalls_LongStoreErrorIsShortened(t *testing.T) {
+	_, listErr := pickColdDraftCandidates(context.Background(), failingLister{}, nil, 1)
+	_, corpusErr := fetchVoiceCorpus(context.Background(), failingLister{}, 0)
+
+	for _, err := range []error{listErr, corpusErr} {
+		if err == nil || len(err.Error()) >= 1000 {
+			t.Errorf("want an error under 1000 characters, got %d", len(fmt.Sprint(err)))
+		}
 	}
 }

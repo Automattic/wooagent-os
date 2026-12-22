@@ -404,3 +404,78 @@ func TestCallTool_LargeErrorStatusStillClassifies(t *testing.T) {
 		t.Errorf("len(Body)=%d, want %d", len(se.Body), httpbody.ErrorMax)
 	}
 }
+
+func TestCallTool_LongErrorsAreShortened(t *testing.T) {
+	long := strings.Repeat("x", 1<<20)
+	reply := func(key string, value any) string {
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, key: value})
+		return string(b)
+	}
+	textResult := func(text string, isError bool) string {
+		return reply("result", map[string]any{
+			"isError": isError,
+			"content": []map[string]any{{"type": "text", "text": text}},
+		})
+	}
+	failed, _ := json.Marshal(map[string]any{"success": false, "data": map[string]any{}, "error": long})
+
+	callTool := func(c *Client) error {
+		_, err := c.CallTool(context.Background(), "any-tool", map[string]any{})
+		return err
+	}
+	discover := func(c *Client) error {
+		_, err := c.DiscoverAbilities(context.Background())
+		return err
+	}
+	info := func(c *Client) error {
+		_, err := c.GetAbilityInfo(context.Background(), "wooagent-products/get")
+		return err
+	}
+
+	for _, tc := range []struct {
+		name     string
+		status   int
+		response string
+		call     func(*Client) error
+	}{
+		{"json-rpc error", 200, reply("error", map[string]any{"code": -1, "message": long}), callTool},
+		{"json-rpc error on http 400", 400, reply("error", map[string]any{"code": -1, "message": long[:32<<10]}), callTool},
+		{"tool error", 200, textResult(long, true), callTool},
+		{"undecodable body", 200, long, callTool},
+		{"discover error", 200, textResult(string(failed), false), discover},
+		{"ability info error", 200, textResult(string(failed), false), info},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.response)
+			}))
+			defer ts.Close()
+
+			err := tc.call(NewClient(Config{Endpoint: ts.URL}))
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if n := len(err.Error()); n >= 1000 {
+				t.Errorf("error is %d characters, want under 1000", n)
+			}
+		})
+	}
+}
+
+func TestCallTool_SessionLostAfterLongText(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0", "id": 1,
+			"error": map[string]any{"code": -32000, "message": strings.Repeat("filler ", 300) + "session expired"},
+		})
+	}))
+	defer ts.Close()
+
+	c := NewClient(Config{Endpoint: ts.URL})
+	c.setSessionID("stale-session")
+	_, err := c.callToolOnce(context.Background(), "any-tool", nil)
+	if !errors.Is(err, ErrSessionLost) {
+		t.Fatalf("want ErrSessionLost, got %v", err)
+	}
+}

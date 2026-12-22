@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/wooagent-os/wooagent-os/daemon/internal/httpbody"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
 )
 
 // PluginNotInstalled is returned by Request when the store URL responds
@@ -256,5 +257,5 @@ func pairURL(storeURL, action, code string) (string, error) {
 
 func statusError(prefix string, res *http.Response) error {
 	body, _ := httpbody.ReadTruncated(res.Body, 512)
-	return fmt.Errorf("%s: %d %s: %s", prefix, res.StatusCode, http.StatusText(res.StatusCode), strings.TrimSpace(string(body)))
+	return fmt.Errorf("%s: %d %s: %s", prefix, res.StatusCode, http.StatusText(res.StatusCode), mcp.Excerpt(string(body)))
 }
