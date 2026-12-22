@@ -1,12 +1,17 @@
 package pricing
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp/mcptest"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/personas"
 )
 
@@ -731,5 +736,171 @@ func TestDistinctSources(t *testing.T) {
 				t.Errorf("distinctSources() = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// fakeBenchmark points anthropicAPIURL at a server that answers every call
+// with the given price fields and two comparables from different retailers.
+func fakeBenchmark(t *testing.T, proposed, percent, previous float64) {
+	t.Helper()
+	text, err := json.Marshal(map[string]any{
+		"no_proposal":    false,
+		"previous_price": previous,
+		"proposed_price": proposed,
+		"percent_change": percent,
+		"direction":      "increase",
+		"rationale":      "Comparable band.",
+		"sources": []map[string]any{
+			{"url": "https://one.example/a", "retailer": "One", "comparable_product": "A", "observed_price": 90},
+			{"url": "https://two.example/b", "retailer": "Two", "comparable_product": "B", "observed_price": 95},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal proposal: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"content": []map[string]any{{"type": "text", "text": string(text)}},
+			"usage":   map[string]any{"input_tokens": 10, "output_tokens": 10},
+		})
+	}))
+	t.Cleanup(server.Close)
+	prevURL := anthropicAPIURL
+	anthropicAPIURL = server.URL
+	t.Cleanup(func() { anthropicAPIURL = prevURL })
+}
+
+func draftFromStore(t *testing.T, abilities map[string]mcptest.Ability, productID int) (personas.Drafted, error) {
+	t.Helper()
+	deps := personas.Deps{MCP: mcptest.New(t, abilities)}
+	deps.Env.AnthropicAPIKey = "test-key"
+	return draftForProduct(context.Background(), deps, productID, "skill", "test-model", "USD")
+}
+
+func simpleStore() map[string]mcptest.Ability {
+	return map[string]mcptest.Ability{
+		"wooagent-products/get": func(map[string]any) (any, error) {
+			return map[string]any{"id": 1, "name": "Mug", "type": "simple", "regular_price": "100.00"}, nil
+		},
+	}
+}
+
+// Parent stores: three priced children with a median anchor of 100.
+func variableStore() map[string]mcptest.Ability {
+	return map[string]mcptest.Ability{
+		"wooagent-products/get": func(map[string]any) (any, error) {
+			return map[string]any{"id": 1, "name": "Tee", "type": "variable"}, nil
+		},
+		"wooagent-products/variations-list": func(map[string]any) (any, error) {
+			return map[string]any{"parent_id": 1, "variations": []map[string]any{
+				{"id": 11, "attributes_label": "S", "regular_price": "80.00"},
+				{"id": 12, "attributes_label": "M", "regular_price": "100.00"},
+				{"id": 13, "attributes_label": "L", "regular_price": "120.00"},
+			}}, nil
+		},
+	}
+}
+
+func groupedStore() map[string]mcptest.Ability {
+	prices := map[int]string{11: "80.00", 12: "100.00", 13: "120.00"}
+	return map[string]mcptest.Ability{
+		"wooagent-products/get": func(params map[string]any) (any, error) {
+			id := int(params["id"].(float64))
+			if id == 1 {
+				return map[string]any{"id": 1, "name": "Set", "type": "grouped", "grouped_products": []int{11, 12, 13}}, nil
+			}
+			return map[string]any{"id": id, "name": fmt.Sprintf("Child %d", id), "type": "simple", "regular_price": prices[id]}, nil
+		},
+	}
+}
+
+func assertNumber(t *testing.T, target map[string]any, key string, want float64) {
+	t.Helper()
+	got, ok := target[key].(float64)
+	if !ok || math.Abs(got-want) > 0.001 {
+		t.Errorf("%s = %v, want %v", key, target[key], want)
+	}
+}
+
+func assertStepCapError(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "exceeds ±25% step cap") {
+		t.Fatalf("err = %v, want the ±25%% step cap error", err)
+	}
+}
+
+func TestDraftForProduct_StepCapUsesStorePrice(t *testing.T) {
+	fakeBenchmark(t, 60, -5, 63)
+	_, err := draftFromStore(t, simpleStore(), 1)
+	assertStepCapError(t, err)
+}
+
+func TestDraftForProduct_ChangeComputedFromStorePrice(t *testing.T) {
+	fakeBenchmark(t, 90, -40, 150)
+	got, err := draftFromStore(t, simpleStore(), 1)
+	if err != nil || got.Skipped {
+		t.Fatalf("draft: err=%v skipped=%v reason=%q", err, got.Skipped, got.SkipReason)
+	}
+	assertNumber(t, got.Target, "previous_price", 100)
+	assertNumber(t, got.Target, "percent_change", -10)
+	if got.Target["direction"] != "decrease" {
+		t.Errorf("direction = %v, want decrease", got.Target["direction"])
+	}
+}
+
+func TestDraftForProduct_UnchangedPriceIsSkipped(t *testing.T) {
+	fakeBenchmark(t, 100, -8, 100)
+	got, err := draftFromStore(t, simpleStore(), 1)
+	if err != nil {
+		t.Fatalf("draft: %v", err)
+	}
+	if !got.Skipped || !strings.HasPrefix(got.SkipReason, "no-change") {
+		t.Errorf("skipped=%v reason=%q, want a no-change skip", got.Skipped, got.SkipReason)
+	}
+}
+
+func TestDraftForProduct_ParentStepCapUsesMedianAnchor(t *testing.T) {
+	stores := map[string]func() map[string]mcptest.Ability{"variable": variableStore, "grouped": groupedStore}
+	for name, store := range stores {
+		t.Run(name, func(t *testing.T) {
+			fakeBenchmark(t, 60, -5, 100)
+			_, err := draftFromStore(t, store(), 1)
+			assertStepCapError(t, err)
+		})
+	}
+}
+
+func TestDraftForProduct_ParentFanOutUsesComputedChange(t *testing.T) {
+	stores := map[string]func() map[string]mcptest.Ability{"variable": variableStore, "grouped": groupedStore}
+	for name, store := range stores {
+		t.Run(name, func(t *testing.T) {
+			fakeBenchmark(t, 90, -20, 100)
+			got, err := draftFromStore(t, store(), 1)
+			if err != nil || got.Skipped {
+				t.Fatalf("draft: err=%v skipped=%v reason=%q", err, got.Skipped, got.SkipReason)
+			}
+			children := append([]personas.Drafted{got}, got.BatchSiblings...)
+			want := []float64{72, 90, 108}
+			if len(children) != len(want) {
+				t.Fatalf("children = %d, want %d", len(children), len(want))
+			}
+			for i, child := range children {
+				assertNumber(t, child.Target, "proposed_price", want[i])
+				assertNumber(t, child.Target, "percent_change", -10)
+				if child.Target["direction"] != "decrease" {
+					t.Errorf("direction = %v, want decrease", child.Target["direction"])
+				}
+			}
+		})
+	}
+}
+
+func TestApplyComputedChange_Direction(t *testing.T) {
+	for proposed, want := range map[float64]string{110: "increase", 90: "decrease", 100: "hold"} {
+		out := proposalOut{ProposedPrice: proposed, Direction: "other"}
+		applyComputedChange(&out, 100)
+		if out.Direction != want {
+			t.Errorf("proposed %v: direction = %q, want %q", proposed, out.Direction, want)
+		}
 	}
 }

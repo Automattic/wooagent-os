@@ -41,7 +41,6 @@ import (
 
 const (
 	defaultAnthropicModel = "claude-haiku-4-5-20251001"
-	anthropicAPIURL       = anthropic.APIURL
 	skillName             = "pricing.benchmark"
 	// webSearchToolType is Anthropic's server-managed web-search tool.
 	webSearchToolType = "web_search_20250305"
@@ -50,6 +49,10 @@ const (
 	// most expensive LLM call in the system.
 	callTimeout = 180 * time.Second
 )
+
+// anthropicAPIURL is a var (not a const) so tests can point the benchmark
+// call at a fake server.
+var anthropicAPIURL = anthropic.APIURL
 
 func init() {
 	personas.Register(&Pricing{})
@@ -274,11 +277,9 @@ func draftForProduct(
 	if out.ProposedPrice <= 0 {
 		return personas.Drafted{}, fmt.Errorf("proposed_price must be > 0")
 	}
+	applyComputedChange(&out, currentPrice)
 	if cost > 0 && out.ProposedPrice < cost {
 		return personas.Drafted{}, fmt.Errorf("proposed_price %.2f below cost-of-goods %.2f (sub-cost floor)", out.ProposedPrice, cost)
-	}
-	if out.PreviousPrice == 0 {
-		out.PreviousPrice = currentPrice
 	}
 	if absFloat(out.PercentChange) > 25.0+0.01 {
 		return personas.Drafted{}, fmt.Errorf("percent_change %.2f exceeds ±25%% step cap", out.PercentChange)
@@ -742,6 +743,22 @@ func (p *proposalOut) UnmarshalJSON(data []byte) error {
 	}
 	*p = proposalOut(alias)
 	return nil
+}
+
+// applyComputedChange sets the previous price, percent change and direction
+// from the anchor (the store's price) and the proposed price, replacing
+// whatever the model reported for them.
+func applyComputedChange(out *proposalOut, anchor float64) {
+	out.PreviousPrice = anchor
+	out.PercentChange = (out.ProposedPrice - anchor) / anchor * 100
+	switch {
+	case out.ProposedPrice > anchor:
+		out.Direction = "increase"
+	case out.ProposedPrice < anchor:
+		out.Direction = "decrease"
+	default:
+		out.Direction = "hold"
+	}
 }
 
 const userPromptTemplate = `Product to analyze:

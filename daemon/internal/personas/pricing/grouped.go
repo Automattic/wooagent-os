@@ -121,8 +121,8 @@ func draftForGroupedParent(
 
 	// Synthesize a parent struct for the LLM prompt with the median
 	// anchor in RegularPrice. The model doesn't need to know it's
-	// grouped — it benchmarks one price; we fan the returned percent
-	// out below across the children.
+	// grouped — it benchmarks one price; we fan the percent change
+	// computed from it out below across the children.
 	parentForLLM := parent
 	parentForLLM.RegularPrice = strconv.FormatFloat(anchor, 'f', 2, 64)
 	parentForLLM.SalePrice = ""
@@ -163,6 +163,7 @@ func draftForGroupedParent(
 	if out.ProposedPrice <= 0 {
 		return personas.Drafted{}, fmt.Errorf("proposed_price must be > 0")
 	}
+	applyComputedChange(&out, anchor)
 	if absFloat(out.PercentChange) > 25.0+0.01 {
 		return personas.Drafted{}, fmt.Errorf("percent_change %.2f exceeds ±25%% step cap", out.PercentChange)
 	}
