@@ -168,26 +168,46 @@ func (h *GetProductTool) Execute(ctx context.Context, raw json.RawMessage) (stri
 	return marshalJSON(p)
 }
 
+// fetchProduct reads one product from the store. The produce_* tools use it
+// so a proposal's product details are the store's own.
+func fetchProduct(ctx context.Context, c *mcp.Client, id int) (productDetail, error) {
+	var p productDetail
+	if c == nil {
+		return p, fmt.Errorf("fetch product %d: MCP client not configured", id)
+	}
+	if err := callAskAbility(ctx, c, "wooagent-products/get", map[string]any{"id": id}, &p); err != nil {
+		return p, fmt.Errorf("fetch product %d: %w", id, err)
+	}
+	if p.ID == 0 || p.ID != id {
+		return p, fmt.Errorf("fetch product %d: the store did not return it", id)
+	}
+	return p, nil
+}
+
+// productTitleName is the name a proposal title shows for p.
+func productTitleName(p productDetail) string {
+	if strings.TrimSpace(p.Name) == "" {
+		return fmt.Sprintf("product #%d", p.ID)
+	}
+	return p.Name
+}
+
 // --------------------------------------------------------- produce_description_rewrite
 
 // ProduceDescriptionRewriteTool writes a Marketing product-description
 // rewrite proposal to the board, mirroring the shape the cadence-mode
 // `marketing-description-rewrite` skill produces. The model supplies the
-// three variants in chat; this tool is a pure writer (no LLM under the
-// hood) — it just persists what was already drafted into the Issue + Run
-// pair the board reads from.
+// product id and three variants in chat; the product details are read from
+// the store. There is no LLM under the hood — it persists the drafted text
+// into the Issue + Run pair the board reads from.
 type ProduceDescriptionRewriteTool struct {
-	DB *sql.DB
+	DB  *sql.DB
+	MCP *mcp.Client
 }
 
 type produceDescriptionRewriteInput struct {
-	ProductID   int              `json:"product_id"`
-	ProductName string           `json:"product_name,omitempty"`
-	ProductSKU  string           `json:"product_sku,omitempty"`
-	Previous    string           `json:"previous,omitempty"`
-	ImageURL    string           `json:"image_url,omitempty"`
-	ImageAlt    string           `json:"image_alt,omitempty"`
-	Variants    []rewriteVariant `json:"variants"`
+	ProductID int              `json:"product_id"`
+	Variants  []rewriteVariant `json:"variants"`
 }
 
 type rewriteVariant struct {
@@ -199,19 +219,15 @@ func (h *ProduceDescriptionRewriteTool) Definition() anthropic.ToolDef {
 		Name: "produce_description_rewrite",
 		Description: "Create a 3-variant product-description rewrite proposal on " +
 			"the board for the operator to review. Call this AFTER `get_product` " +
-			"so you have the real product_id/name/SKU + previous description. " +
+			"to get the product_id. The name, SKU, current description and " +
+			"image are filled in from the product. " +
 			"`variants` must be exactly three bodies in your voice, 140-220 " +
 			"characters each. Returns proposal_id; surface it as [proposal #<id>] " +
 			"in your one-line chat receipt — do NOT paste the variants in chat.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"product_id":   { "type": "integer" },
-				"product_name": { "type": "string" },
-				"product_sku":  { "type": "string" },
-				"previous":     { "type": "string", "description": "Current product description (so the proposal stores a before/after)" },
-				"image_url":    { "type": "string" },
-				"image_alt":    { "type": "string" },
+				"product_id": { "type": "integer" },
 				"variants": {
 					"type": "array",
 					"minItems": 3,
@@ -225,7 +241,7 @@ func (h *ProduceDescriptionRewriteTool) Definition() anthropic.ToolDef {
 					}
 				}
 			},
-			"required": ["product_id", "product_name", "variants"]
+			"required": ["product_id", "variants"]
 		}`),
 	}
 }
@@ -234,15 +250,15 @@ func (h *ProduceDescriptionRewriteTool) Execute(ctx context.Context, raw json.Ra
 	if h.DB == nil {
 		return "", errors.New("produce_description_rewrite: DB not configured")
 	}
+	if h.MCP == nil {
+		return "", errors.New("produce_description_rewrite: MCP client not configured")
+	}
 	var in produceDescriptionRewriteInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", fmt.Errorf("invalid input: %w", err)
 	}
 	if in.ProductID <= 0 {
 		return "", errors.New("product_id is required (call get_product first to resolve)")
-	}
-	if strings.TrimSpace(in.ProductName) == "" {
-		return "", errors.New("product_name is required")
 	}
 	if len(in.Variants) != 3 {
 		return "", fmt.Errorf("variants must be exactly 3 entries (got %d)", len(in.Variants))
@@ -252,16 +268,20 @@ func (h *ProduceDescriptionRewriteTool) Execute(ctx context.Context, raw json.Ra
 			return "", fmt.Errorf("variant %d body is empty", i+1)
 		}
 	}
+	p, err := fetchProduct(ctx, h.MCP, in.ProductID)
+	if err != nil {
+		return "", err
+	}
 	target := map[string]any{
-		"product_id":   in.ProductID,
-		"product_name": in.ProductName,
-		"product_sku":  in.ProductSKU,
-		"previous":     in.Previous,
-		"image_url":    in.ImageURL,
-		"image_alt":    in.ImageAlt,
+		"product_id":   p.ID,
+		"product_name": p.Name,
+		"product_sku":  p.SKU,
+		"previous":     p.Description,
+		"image_url":    p.ImageURL,
+		"image_alt":    p.ImageAlt,
 		"variants":     in.Variants,
 	}
-	title := fmt.Sprintf("Product description rewrite · %s", in.ProductName)
+	title := fmt.Sprintf("Product description rewrite · %s", productTitleName(p))
 	description := fmt.Sprintf("Drafted by Marketing agent (chat) for product #%d.", in.ProductID)
 	issueID, err := insertOperatorAskedProposal(ctx, h.DB, "marketing", title, description,
 		"product_description_rewrite", in.Variants[0].Body, target,
@@ -282,14 +302,23 @@ func (h *ProduceDescriptionRewriteTool) Execute(ctx context.Context, raw json.Ra
 // one or more target products. Lighter-weight than the description
 // rewrite (no variants; no current-copy diff).
 type ProduceSocialPostTool struct {
-	DB *sql.DB
+	DB  *sql.DB
+	MCP *mcp.Client
 }
+
+// maxTargetProducts caps the products one copy draft can feature.
+const maxTargetProducts = 10
 
 type produceSocialPostInput struct {
-	TargetProducts []productRef `json:"target_products"`
-	Body           string       `json:"body"`
+	TargetProducts []productTarget `json:"target_products"`
+	Body           string          `json:"body"`
 }
 
+type productTarget struct {
+	ID int `json:"id"`
+}
+
+// productRef is a featured product as stored on the proposal.
 type productRef struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
@@ -300,8 +329,9 @@ func (h *ProduceSocialPostTool) Definition() anthropic.ToolDef {
 	return anthropic.ToolDef{
 		Name: "produce_social_post",
 		Description: "Create a social-post draft proposal on the board. " +
-			"`target_products` is one or more products the post is about " +
-			"(resolve via get_product first). `body` is your draft in the " +
+			"`target_products` is 1-10 products the post is about, by id " +
+			"(resolve via get_product first); names and SKUs are filled in " +
+			"from the products. `body` is your draft in the " +
 			"brand voice. Returns proposal_id; surface as [proposal #<id>] " +
 			"in your one-line chat receipt — do NOT paste body in chat.",
 		InputSchema: json.RawMessage(`{
@@ -310,14 +340,13 @@ func (h *ProduceSocialPostTool) Definition() anthropic.ToolDef {
 				"target_products": {
 					"type": "array",
 					"minItems": 1,
+					"maxItems": 10,
 					"items": {
 						"type": "object",
 						"properties": {
-							"id":   { "type": "integer" },
-							"name": { "type": "string" },
-							"sku":  { "type": "string" }
+							"id": { "type": "integer" }
 						},
-						"required": ["id", "name"]
+						"required": ["id"]
 					}
 				},
 				"body": { "type": "string", "description": "The post copy in brand voice" }
@@ -328,7 +357,7 @@ func (h *ProduceSocialPostTool) Definition() anthropic.ToolDef {
 }
 
 func (h *ProduceSocialPostTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
-	return executeProduceMarketingCopy(ctx, h.DB, raw, "social_post", "Social post")
+	return executeProduceMarketingCopy(ctx, h.DB, h.MCP, raw, "social_post", "Social post")
 }
 
 // ------------------------------------------------------------ produce_launch_copy
@@ -337,15 +366,17 @@ func (h *ProduceSocialPostTool) Execute(ctx context.Context, raw json.RawMessage
 // social_post (single body, target products); separate tool so the
 // proposal carries the right kind for the board's filter / display.
 type ProduceLaunchCopyTool struct {
-	DB *sql.DB
+	DB  *sql.DB
+	MCP *mcp.Client
 }
 
 func (h *ProduceLaunchCopyTool) Definition() anthropic.ToolDef {
 	return anthropic.ToolDef{
 		Name: "produce_launch_copy",
 		Description: "Create a launch-copy draft proposal on the board. " +
-			"`target_products` is one or more products the launch is about " +
-			"(resolve via get_product first). `body` is your draft in the " +
+			"`target_products` is 1-10 products the launch is about, by id " +
+			"(resolve via get_product first); names and SKUs are filled in " +
+			"from the products. `body` is your draft in the " +
 			"brand voice. Returns proposal_id; surface as [proposal #<id>] " +
 			"in your one-line chat receipt — do NOT paste body in chat.",
 		InputSchema: json.RawMessage(`{
@@ -354,14 +385,13 @@ func (h *ProduceLaunchCopyTool) Definition() anthropic.ToolDef {
 				"target_products": {
 					"type": "array",
 					"minItems": 1,
+					"maxItems": 10,
 					"items": {
 						"type": "object",
 						"properties": {
-							"id":   { "type": "integer" },
-							"name": { "type": "string" },
-							"sku":  { "type": "string" }
+							"id": { "type": "integer" }
 						},
-						"required": ["id", "name"]
+						"required": ["id"]
 					}
 				},
 				"body": { "type": "string", "description": "Launch copy in brand voice" }
@@ -372,7 +402,7 @@ func (h *ProduceLaunchCopyTool) Definition() anthropic.ToolDef {
 }
 
 func (h *ProduceLaunchCopyTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
-	return executeProduceMarketingCopy(ctx, h.DB, raw, "launch_copy", "Launch copy")
+	return executeProduceMarketingCopy(ctx, h.DB, h.MCP, raw, "launch_copy", "Launch copy")
 }
 
 // executeProduceMarketingCopy is the shared write path for social_post
@@ -380,9 +410,12 @@ func (h *ProduceLaunchCopyTool) Execute(ctx context.Context, raw json.RawMessage
 // and differ only in the `kind` stamped onto the proposal record. The
 // dedup_key folds in the kind so two different post types on the same
 // product can coexist in the in-review queue.
-func executeProduceMarketingCopy(ctx context.Context, db *sql.DB, raw json.RawMessage, kind, label string) (string, error) {
+func executeProduceMarketingCopy(ctx context.Context, db *sql.DB, client *mcp.Client, raw json.RawMessage, kind, label string) (string, error) {
 	if db == nil {
 		return "", fmt.Errorf("produce_%s: DB not configured", kind)
+	}
+	if client == nil {
+		return "", fmt.Errorf("produce_%s: MCP client not configured", kind)
 	}
 	var in produceSocialPostInput
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -391,6 +424,9 @@ func executeProduceMarketingCopy(ctx context.Context, db *sql.DB, raw json.RawMe
 	if len(in.TargetProducts) == 0 {
 		return "", errors.New("target_products is required (at least one product)")
 	}
+	if len(in.TargetProducts) > maxTargetProducts {
+		return "", fmt.Errorf("target_products takes at most %d products (got %d)", maxTargetProducts, len(in.TargetProducts))
+	}
 	if strings.TrimSpace(in.Body) == "" {
 		return "", errors.New("body is required")
 	}
@@ -398,16 +434,19 @@ func executeProduceMarketingCopy(ctx context.Context, db *sql.DB, raw json.RawMe
 		if p.ID <= 0 {
 			return "", fmt.Errorf("target_products[%d].id is required", i)
 		}
-		if strings.TrimSpace(p.Name) == "" {
-			return "", fmt.Errorf("target_products[%d].name is required", i)
-		}
 	}
+	refs := make([]productRef, 0, len(in.TargetProducts))
 	names := make([]string, 0, len(in.TargetProducts))
-	for _, p := range in.TargetProducts {
-		names = append(names, p.Name)
+	for _, t := range in.TargetProducts {
+		p, err := fetchProduct(ctx, client, t.ID)
+		if err != nil {
+			return "", err
+		}
+		refs = append(refs, productRef{ID: p.ID, Name: p.Name, SKU: p.SKU})
+		names = append(names, productTitleName(p))
 	}
 	target := map[string]any{
-		"target_products": in.TargetProducts,
+		"target_products": refs,
 		"body":            in.Body,
 		"kind":            kind,
 	}

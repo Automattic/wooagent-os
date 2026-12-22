@@ -409,9 +409,10 @@ func portFromAddr(addr string) string {
 // the Anthropic API key is set in env. Registers all four live
 // chat-mode agents — Chief of Staff (CoS) plus the three specialists
 // (Marketing, Pricing, Sales Support). MCP-backed tools (list_products,
-// get_product, list_orders, get_order) skip registration when mcpClient
-// is nil; the agents still load but those reads will return "MCP not
-// configured" if invoked. The picker's disabled Inventory / Accounting /
+// get_product, list_orders, get_order, produce_description_rewrite,
+// produce_social_post, produce_launch_copy, produce_reply_draft) are
+// registered even when mcpClient is nil; those calls then return "MCP
+// client not configured". The picker's disabled Inventory / Accounting /
 // Reporting entries have no daemon-side equivalent — they're handled
 // entirely client-side via the picker's disabled state.
 func buildAskConfig(env personas.Env, st *store.Store, sch *scheduler.Scheduler, mcpClient *mcp.Client) httpapi.AskConfig {
@@ -439,9 +440,9 @@ func buildAskConfig(env personas.Env, st *store.Store, sch *scheduler.Scheduler,
 	marketingTools = append(marketingTools,
 		&asktools.ListProductsTool{MCP: mcpClient},
 		&asktools.GetProductTool{MCP: mcpClient},
-		&asktools.ProduceDescriptionRewriteTool{DB: st.DB},
-		&asktools.ProduceSocialPostTool{DB: st.DB},
-		&asktools.ProduceLaunchCopyTool{DB: st.DB},
+		&asktools.ProduceDescriptionRewriteTool{DB: st.DB, MCP: mcpClient},
+		&asktools.ProduceSocialPostTool{DB: st.DB, MCP: mcpClient},
+		&asktools.ProduceLaunchCopyTool{DB: st.DB, MCP: mcpClient},
 	)
 
 	pricingTools := append([]anthropic.ToolHandler{}, sharedReads...)
