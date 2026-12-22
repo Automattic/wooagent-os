@@ -201,8 +201,16 @@ func TestStatusError_JSONBodyUnharmed(t *testing.T) {
 	}
 }
 
+// lateMismatch repeats one word with a different one in the middle, so that
+// most candidate lengths for a repeated opening differ only far into the
+// comparison.
+func lateMismatch() string {
+	half := strings.Repeat("a ", 2<<20)
+	return half + "b " + half
+}
+
 func TestReadableBody_RepeatedWordsIsFast(t *testing.T) {
-	body := strings.Repeat("a ", 4<<20)
+	body := lateMismatch()
 
 	start := time.Now()
 	readableBody(body, 500)
@@ -210,6 +218,18 @@ func TestReadableBody_RepeatedWordsIsFast(t *testing.T) {
 
 	if elapsed >= time.Second {
 		t.Errorf("readableBody took %s, want under 1s", elapsed)
+	}
+}
+
+func TestDropLeadingRepeat_RepeatedWordsIsFast(t *testing.T) {
+	text := lateMismatch()
+
+	start := time.Now()
+	dropLeadingRepeat(text)
+	elapsed := time.Since(start)
+
+	if elapsed >= time.Second {
+		t.Errorf("dropLeadingRepeat took %s, want under 1s", elapsed)
 	}
 }
 
