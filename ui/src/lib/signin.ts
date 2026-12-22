@@ -18,11 +18,12 @@ export async function redeemSigninFromLocation(): Promise<SigninResult> {
   if (!hash.startsWith(HASH_PREFIX)) return 'none';
   const code = hash.slice(HASH_PREFIX.length);
 
-  // Strip before the request so a reload or Back never retries the code.
-  window.history.replaceState(window.history.state, '', pathname + search);
-  if (!code) return 'failed';
-
   try {
+    // Strip before the request so a reload or Back never retries the code. The
+    // origin is included because a path starting with `//` reads as a host.
+    window.history.replaceState(window.history.state, '', origin + pathname + search);
+    if (!code) return 'failed';
+
     // Plain fetch: request() treats a 401 as an expired session.
     const res = await fetch(`${origin}/v1/session`, {
       method: 'POST',

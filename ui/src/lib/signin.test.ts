@@ -62,6 +62,30 @@ describe('redeemSigninFromLocation', () => {
     expect(addressAtRequest).toBe(`${origin}/done?tab=2`);
   });
 
+  it('redeems the code when the path starts with two slashes', async () => {
+    respond({ token: 'new' });
+    visit(`${origin}//#signin=abc`);
+
+    await expect(redeemSigninFromLocation()).resolves.toBe('signed_in');
+
+    expect(loadConnection()).toEqual({ daemonUrl: origin, token: 'new' });
+    expect(window.location.href).toBe(`${origin}//`);
+  });
+
+  it('fails without a request when the fragment cannot be stripped', async () => {
+    saveConnection(saved);
+    const fetchMock = respond({ token: 'new' });
+    visit('/#signin=abc');
+    vi.spyOn(window.history, 'replaceState').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+
+    await expect(redeemSigninFromLocation()).resolves.toBe('failed');
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(loadConnection()).toEqual(saved);
+  });
+
   it('failed exchange keeps a working session', async () => {
     saveConnection(saved);
     respond({ error: { code: 'signin_invalid', message: 'nope' } }, 401);
