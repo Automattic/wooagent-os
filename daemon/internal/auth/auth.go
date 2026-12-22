@@ -85,7 +85,7 @@ func (m *Manager) AnyTokenExists(ctx context.Context) (bool, error) {
 }
 
 // UISessionTokenName is the well-known auth_tokens.name reserved for the
-// embedded UI's auto-auth path. The daemon mints one of these on first
+// embedded UI's session. The daemon mints one of these on first
 // use (init or first `wooagent run`) and persists the plaintext to
 // `tokenFilePath` (mode 0600) so subsequent restarts reuse the same
 // token. Without persistence, every restart silently invalidated any
@@ -98,17 +98,17 @@ const UISessionTokenName = "ui-session"
 //  1. Read tokenFilePath. If present and the plaintext hashes to an
 //     auth_tokens row named `ui-session`, return the plaintext — no
 //     DB change. This is the steady-state path: same token across
-//     restarts, same embedded `window.__WOOAGENT_TOKEN__`, same auth
-//     for browsers that loaded the UI before the restart.
+//     restarts, same auth for browsers that signed in before the
+//     restart.
 //  2. Otherwise (file missing, unreadable, empty, or hash doesn't
 //     match a row): delete any prior `ui-session` rows, mint a fresh
 //     plaintext, write it to tokenFilePath with mode 0600, return it.
 //
 // The plaintext on disk lives alongside `wooagent.db` and is protected
 // by the same OS-level home-dir permissions; storing it plaintext is
-// roughly equivalent in security to the daemon templating it into
-// index.html every restart. Operator-issued long-lived tokens (from
-// `wooagent init` / `wooagent auth token create`) are unaffected.
+// the same trust boundary as the database itself. Operator-issued
+// long-lived tokens (from `wooagent init` / `wooagent auth token create`)
+// are unaffected.
 //
 // To force rotation: delete the file (and optionally the DB row) before
 // starting the daemon, or use a future `wooagent auth rotate` command.

@@ -39,7 +39,7 @@ func (s *Server) bearerAuth(next http.Handler) http.Handler {
 		if err != nil {
 			if errors.Is(err, auth.ErrInvalidToken) {
 				writeError(w, http.StatusUnauthorized, "auth_invalid",
-					"Bearer token does not match any active session. Restart the daemon (`wooagent run`) to mint a fresh ui-session token, or run `wooagent auth token create` for an operator token.")
+					"Bearer token does not match any active session. Run `wooagent open` to sign in, or `wooagent auth token create` for an operator token.")
 				return
 			}
 			writeError(w, http.StatusInternalServerError, "auth_error", "auth lookup failed")

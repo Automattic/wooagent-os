@@ -21,9 +21,7 @@ package uiassets
 import (
 	"bytes"
 	"embed"
-	"encoding/json"
 	"io/fs"
-	"net"
 	"net/http"
 	"strings"
 )
@@ -39,18 +37,13 @@ var embedded embed.FS
 //     etc. without the daemon needing to know about routes)
 //   - /v1/* is explicitly rejected as a defense-in-depth measure
 //
-// `uiSessionToken` is the bearer token the embedded UI uses to call
-// /v1/*. When non-empty, it's injected into index.html as
-// `window.__WOOAGENT_TOKEN__` so the React app auto-connects without
-// the operator pasting credentials. Injection happens ONLY for
-// loopback requests (Host = localhost / 127.0.0.1 / ::1) — if the
-// daemon is bound to a non-loopback address (e.g. `--bind 0.0.0.0`),
-// remote requests get the unmodified placeholder/build and fall back
-// to the manual paste flow. Empty token disables injection entirely.
+// index.html is served with a marker script that tells the React app it is
+// running from the daemon. The page carries no credentials: the UI signs in
+// through POST /v1/session.
 //
 // Caller mounts this last on the chi router (typically as the NotFound
 // handler) so registered API routes win.
-func Handler(uiSessionToken string) http.Handler {
+func Handler() http.Handler {
 	subFS, err := fs.Sub(embedded, "dist")
 	if err != nil {
 		panic("uiassets: dist/ not embedded — did the build copy ui/dist into the embed dir?")
@@ -60,7 +53,7 @@ func Handler(uiSessionToken string) http.Handler {
 		panic("uiassets: dist/index.html missing — placeholder or built UI required")
 	}
 	fileServer := http.FileServer(http.FS(subFS))
-	indexWithToken := injectUISessionToken(indexHTML, uiSessionToken)
+	page := markEmbedded(indexHTML)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The UI is not meant to be embedded in a frame on any page.
@@ -72,22 +65,15 @@ func Handler(uiSessionToken string) http.Handler {
 			return
 		}
 
-		// Pick the index variant: same-machine (loopback Host) gets the
-		// auto-token build; remote requests get the unmodified one.
-		body := indexHTML
-		if uiSessionToken != "" && isLoopbackHost(r.Host) {
-			body = indexWithToken
-		}
-
 		if r.URL.Path == "/" || r.URL.Path == "" {
-			serveIndex(w, body)
+			serveIndex(w, page)
 			return
 		}
 
 		clean := strings.TrimPrefix(r.URL.Path, "/")
 		info, err := fs.Stat(subFS, clean)
 		if err != nil || info.IsDir() {
-			serveIndex(w, body)
+			serveIndex(w, page)
 			return
 		}
 		fileServer.ServeHTTP(w, r)
@@ -103,47 +89,11 @@ func serveIndex(w http.ResponseWriter, indexHTML []byte) {
 	_, _ = w.Write(indexHTML)
 }
 
-// injectUISessionToken returns a copy of indexHTML with a small
-// bootstrap script inserted before </head>. The script sets
-// `window.__WOOAGENT_TOKEN__` so the React app auto-connects on load
-// (loadConnection() in ui/src/api/client.ts checks that global before
-// falling back to localStorage). When token is empty, returns the
-// input unchanged so a fresh-clone placeholder still renders cleanly.
-//
-// Token is JSON-encoded for safe HTML embedding — escapes quotes,
-// backslashes, and any future surprises.
-func injectUISessionToken(indexHTML []byte, token string) []byte {
-	if token == "" {
-		return indexHTML
-	}
+// markEmbedded returns a copy of indexHTML with a script before </head> that
+// sets `window.__WOOAGENT_EMBEDDED__`. A page without </head> is returned
+// unchanged.
+func markEmbedded(indexHTML []byte) []byte {
 	headClose := []byte("</head>")
-	if !bytes.Contains(indexHTML, headClose) {
-		// No </head> means this is the placeholder or a stripped build;
-		// don't inject (operator gets the manual flow). Better than
-		// silently appending a script tag where it might not parse.
-		return indexHTML
-	}
-	encoded, _ := json.Marshal(token)
-	bootstrap := []byte("<script>window.__WOOAGENT_TOKEN__=" + string(encoded) + ";</script>")
-	return bytes.Replace(indexHTML, headClose, append(bootstrap, headClose...), 1)
-}
-
-// isLoopbackHost reports whether the Host header (host:port or host)
-// resolves to a loopback address. Used to gate auto-token injection so
-// a daemon bound to 0.0.0.0 doesn't hand its session token to remote
-// browsers; loopback is the implied "same machine = trusted" boundary.
-func isLoopbackHost(host string) bool {
-	hostname := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		hostname = h
-	}
-	hostname = strings.Trim(hostname, "[]")
-	if hostname == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(hostname)
-	if ip == nil {
-		return false
-	}
-	return ip.IsLoopback()
+	marker := []byte("<script>window.__WOOAGENT_EMBEDDED__=true;</script></head>")
+	return bytes.Replace(indexHTML, headClose, marker, 1)
 }

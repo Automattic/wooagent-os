@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Route, Routes, Navigate, useLocation } from 'react-router-dom';
+import {
+  Route,
+  Routes,
+  Navigate,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import { Stack, Text } from '@wordpress/ui';
 import OnboardingShell from './onboarding/OnboardingShell';
+import SignIn from './onboarding/SignIn';
 import LeftNav from './components/LeftNav';
 import AskAgentDrawer from './components/AskAgentDrawer';
 import AuthExpiredModal from './components/AuthExpiredModal';
@@ -37,7 +44,12 @@ import { AskAgentProvider } from './lib/askAgent';
 // auth-recovery handler; App reads it but must not mutate it directly.
 const AUTH_NOTICE_FLAG = 'wooagent.authNoticeReason';
 
-export default function App() {
+interface AppProps {
+  /** True when this page load tried a sign-in link and it did not work. */
+  signinFailed?: boolean;
+}
+
+export default function App({ signinFailed = false }: AppProps) {
   // Every screen renders its own header via the WPDS <Page> component
   // (heading + global search + Ask agent on a single row, via the shared
   // PageGlobalActions helper), so the standalone TopBar component has been
@@ -45,7 +57,10 @@ export default function App() {
   // LeftNav based on the entity status of the currently viewed detail page;
   // the inner Shell uses its own useLocation to auto-close the mobile drawer.
   const location = useLocation();
+  const navigate = useNavigate();
   const [connection, setConnection] = useState<Connection | null>(null);
+  // Set by "Use a token instead" on the sign-in screen.
+  const [useToken, setUseToken] = useState(false);
   const [probed, setProbed] = useState(false);
   // Onboarding gate. Tri-state until probed: null = checking, true = ready
   // for kanban, false = onboarding flow takes over the whole window.
@@ -94,6 +109,31 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Setup is complete with a paired store AND a configured model provider
+  // (brief §3 — "kanban opens only when the underlying setup is sound").
+  // Either endpoint missing or empty means onboarding isn't done.
+  const checkSetup = useCallback(async (c: Connection) => {
+    const [storesRes, providersRes] = await Promise.all([
+      api.stores.list(c).catch(() => ({ stores: [] })),
+      api.modelProviders.list(c).catch(() => ({ providers: [] })),
+    ]);
+    const paired = storesRes.stores.find((s) => s.status === 'paired') ?? null;
+    setPairedStore(paired);
+    return paired !== null && providersRes.providers.length > 0;
+  }, []);
+
+  // Step 1's connect. The connection and the gate are set together, so a
+  // set-up daemon goes to the board without passing through setup screens.
+  const connect = useCallback(
+    async (c: Connection) => {
+      const complete = await checkSetup(c);
+      setConnection(c);
+      setOnboardingComplete(complete);
+      return complete;
+    },
+    [checkSetup],
+  );
+
   useEffect(() => {
     const stored = loadConnection();
     if (!stored) {
@@ -105,26 +145,14 @@ export default function App() {
       try {
         await api.health(stored);
         setConnection(stored);
-        // Probe onboarding completion: kanban opens only if there's a paired
-        // store AND a configured model provider (brief §3 — "kanban opens
-        // only when the underlying setup is sound"). Either endpoint
-        // missing or empty means onboarding isn't done.
-        const [storesRes, providersRes] = await Promise.all([
-          api.stores.list(stored).catch(() => ({ stores: [] })),
-          api.modelProviders.list(stored).catch(() => ({ providers: [] })),
-        ]);
-        const paired = storesRes.stores.find((s) => s.status === 'paired') ?? null;
-        const hasStore = paired !== null;
-        const hasProvider = providersRes.providers.length > 0;
-        setPairedStore(paired);
-        setOnboardingComplete(hasStore && hasProvider);
+        setOnboardingComplete(await checkSetup(stored));
       } catch {
         setOnboardingComplete(false);
       } finally {
         setProbed(true);
       }
     })();
-  }, []);
+  }, [checkSetup]);
 
   // Re-probe completion when the operator finishes the flow. Step 5's
   // "Open the kanban" calls onComplete() which lands here.
@@ -199,11 +227,23 @@ export default function App() {
 
   if (!probed) return null;
 
+  if (isEmbedded() && !connection && !useToken) {
+    return (
+      <SignIn
+        linkFailed={signinFailed}
+        onUseToken={() => {
+          setUseToken(true);
+          navigate('/onboard/daemon', { replace: true });
+        }}
+      />
+    );
+  }
+
   if (!connection || !onboardingComplete) {
     return (
       <OnboardingRoutes
         connection={connection}
-        onConnected={setConnection}
+        onConnected={connect}
         onComplete={markOnboardingComplete}
       />
     );
@@ -577,7 +617,7 @@ interface ShellProps {
 // gets sent to /onboard for the resume-redirect to take over.
 interface OnboardingRoutesProps {
   connection: Connection | null;
-  onConnected(c: Connection): void;
+  onConnected(c: Connection): Promise<boolean>;
   onComplete(): void;
 }
 function OnboardingRoutes({

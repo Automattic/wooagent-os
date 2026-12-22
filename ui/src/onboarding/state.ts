@@ -5,10 +5,11 @@
 // The list always has 4 entries so internal routing + the resumePath logic
 // can index into it consistently regardless of how the UI was loaded. The
 // stepper renders `getVisibleSteps()` instead, which hides the `daemon`
-// step when the daemon templated `window.__WOOAGENT_TOKEN__` into
-// index.html (release-binary install — embedded UI auto-connects). Vite
-// dev users on :5173 don't get the auto-token, so they see the full
-// 4-step flow including the URL+token paste in step 1.
+// step when the daemon served the UI (release-binary install), where the
+// connection comes from a one-time sign-in link. Vite dev users on :5173
+// see the full 4-step flow including the URL+token paste in step 1.
+
+import { isEmbedded } from '../api/client';
 
 // `subheading` is per-step copy shown below the wordmark in OnboardingShell.
 // `store` matches the i3.2 Figma; the others are placeholders awaiting each
@@ -51,9 +52,9 @@ export function stepPath(key: OnboardingStepKey): string {
   return s ? s.path : '/onboard';
 }
 
-/** True when the daemon templated an auto-auth token into index.html. */
+/** True when the daemon served the UI, so there is no daemon step to show. */
 export function isAutoAuth(): boolean {
-  return typeof window !== 'undefined' && !!window.__WOOAGENT_TOKEN__;
+  return isEmbedded();
 }
 
 /**

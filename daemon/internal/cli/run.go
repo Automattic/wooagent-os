@@ -49,9 +49,10 @@ import (
 func newRunCmd() *cobra.Command {
 	var bind string
 	var skipScheduler bool
+	var noOpen bool
 	c := &cobra.Command{
 		Use:   "run",
-		Short: "Start the WooAgent OS daemon (headless REST API)",
+		Short: "Start the WooAgent OS daemon and open the UI, signed in",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if ctx == nil {
@@ -106,9 +107,9 @@ func newRunCmd() *cobra.Command {
 				return fmt.Errorf("no auth tokens present — run `wooagent init` or `wooagent auth token create` first")
 			}
 
-			// Persistent UI session token. Templated into index.html by
-			// the uiassets handler so the embedded UI auto-connects
-			// without the operator pasting a bearer token. Plaintext
+			// Persistent UI session token. The embedded UI receives it
+			// from POST /v1/session in exchange for a one-time sign-in
+			// code, without the operator pasting a bearer token. Plaintext
 			// lives in paths.UISessionFile (mode 0600) so restarts
 			// reuse the same token and don't break already-open
 			// browser sessions. Operator-issued long-lived tokens
@@ -203,16 +204,6 @@ func newRunCmd() *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "→ sweeper: runs-retention active (%d days; override via WOOAGENT_RUNS_TTL_DAYS)\n", runsDays)
 
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "→ Daemon running on http://%s (headless)\n", cfg.BindAddr)
-			if mcpClient != nil {
-				fmt.Fprintln(out, "→ MCP store wired — Approve will write through to the connected store.")
-			} else {
-				fmt.Fprintln(out, "→ MCP not configured — Approve will return 503 (set WOOAGENT_MCP_URL/USER/APP_PASSWORD to enable).")
-			}
-			fmt.Fprintln(out, "→ Point a UI at this daemon:")
-			fmt.Fprintln(out, "    • hosted:  https://ui.wooagent.dev (when available)")
-			fmt.Fprintln(out, "    • local:   run `wooagent ui` in another terminal")
-			fmt.Fprintln(out, "→ Press Ctrl+C to stop.")
 
 			// Build and start the scheduler. Replaces the old boot-time runPersonas
 			// fan-out — every persona attempt now lands as a row in runs, with a
@@ -272,10 +263,28 @@ func newRunCmd() *cobra.Command {
 				}
 			}
 
-			return httpapi.Run(ctx, cfg.BindAddr, srv.Handler())
+			// Listen before printing the sign-in link: a browser that
+			// connects before Serve starts waits instead of being refused.
+			ln, err := net.Listen("tcp", cfg.BindAddr)
+			if err != nil {
+				return fmt.Errorf("listen on %s: %w", cfg.BindAddr, err)
+			}
+			fmt.Fprintf(out, "→ Daemon running on http://%s\n", cfg.BindAddr)
+			if mcpClient != nil {
+				fmt.Fprintln(out, "→ MCP store wired — Approve will write through to the connected store.")
+			} else {
+				fmt.Fprintln(out, "→ MCP not configured — Approve will return 503 (set WOOAGENT_MCP_URL/USER/APP_PASSWORD to enable).")
+			}
+			if err := signinAtStartup(ctx, am, paths.Root, cfg.BindAddr, stdoutIsTTY(), noOpen, openBrowser, out); err != nil {
+				fmt.Fprintf(out, "→ sign-in link unavailable: %v (try `wooagent open`)\n", err)
+			}
+			fmt.Fprintln(out, "→ Press Ctrl+C to stop.")
+
+			return httpapi.Serve(ctx, ln, srv.Handler())
 		},
 	}
 	c.Flags().StringVar(&bind, "bind", "", "address to bind (default: value of config.bind_addr or localhost:7777)")
+	c.Flags().BoolVar(&noOpen, "no-open", false, "don't open a browser")
 	c.Flags().BoolVar(&skipScheduler, "skip-scheduler", false, "skip starting the scheduler (useful for HTTP-only debugging)")
 	c.Flags().BoolVar(&skipScheduler, "skip-personas", false, "DEPRECATED: alias for --skip-scheduler")
 	_ = c.Flags().MarkDeprecated("skip-personas", "use --skip-scheduler")

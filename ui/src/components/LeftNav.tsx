@@ -352,9 +352,9 @@ export default function LeftNav({
                   </Stack>
                 )}
                 {/* Dev/standalone-only diagnostics. In embedded mode the
-                    token comes from window.__WOOAGENT_TOKEN__ (no client
-                    state) and the URL is always same-origin — these rows
-                    are unactionable noise for end users. */}
+                    page carries no token: the UI signs in through a one-time
+                    link and the URL is always same-origin, so these rows are
+                    unactionable noise for end users. */}
                 {!embedded && (
                   <>
                     <Stack direction="column" gap="xs">

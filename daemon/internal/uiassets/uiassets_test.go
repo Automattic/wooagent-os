@@ -18,7 +18,7 @@ func TestHandler_FrameHeaders(t *testing.T) {
 		asset = strings.TrimPrefix(assets[0], "dist")
 	}
 
-	h := Handler("test-token")
+	h := Handler()
 	for _, tc := range []struct{ name, path string }{
 		{"root", "/"},
 		{"deep link", "/onboard/store"},

@@ -33,5 +33,5 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
-  delete window.__WOOAGENT_TOKEN__;
+  delete window.__WOOAGENT_EMBEDDED__;
 });

@@ -3,13 +3,14 @@ import { Card, Notice, Stack, Text } from '@wordpress/ui';
 import { Button, Spinner, TextControl } from '@wordpress/components';
 import {
   api,
+  isEmbedded,
   loadConnection,
   saveConnection,
   type Connection,
 } from '../api/client';
 
 interface Props {
-  onConnected(connection: Connection): void;
+  onConnected(connection: Connection): Promise<void>;
 }
 
 type Mode =
@@ -17,7 +18,7 @@ type Mode =
   | { kind: 'detecting' }
   // Saved connection in localStorage probed clean — show "continue?" card.
   | { kind: 'existing'; connection: Connection }
-  // No saved creds, but localhost:7777 is reachable — ask for token only.
+  // No saved creds, but the default URL is reachable — ask for token only.
   | { kind: 'detected_local'; daemonUrl: string }
   // Nothing reachable — full manual form.
   | { kind: 'manual' };
@@ -27,7 +28,12 @@ const MUTED = { color: 'var(--wpds-color-foreground-content-neutral-weak)' } as 
 
 export default function Step1Daemon({ onConnected }: Props) {
   const [mode, setMode] = useState<Mode>({ kind: 'detecting' });
-  const [daemonUrl, setDaemonUrl] = useState(DEFAULT_URL);
+  const embedded = isEmbedded();
+  // A page the daemon served knows the daemon's address: its own origin.
+  const defaultUrl = embedded ? window.location.origin : DEFAULT_URL;
+  // The embedded UI gets here from the sign-in screen's token option.
+  const heading = embedded ? 'Sign in with a token' : 'Run WooAgent locally';
+  const [daemonUrl, setDaemonUrl] = useState(defaultUrl);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,10 +56,10 @@ export default function Step1Daemon({ onConnected }: Props) {
         }
       }
       try {
-        await api.health({ daemonUrl: DEFAULT_URL, token: '' });
+        await api.health({ daemonUrl: defaultUrl, token: '' });
         if (!cancelled) {
-          setMode({ kind: 'detected_local', daemonUrl: DEFAULT_URL });
-          setDaemonUrl(DEFAULT_URL);
+          setMode({ kind: 'detected_local', daemonUrl: defaultUrl });
+          setDaemonUrl(defaultUrl);
         }
       } catch {
         if (!cancelled) setMode({ kind: 'manual' });
@@ -62,7 +68,7 @@ export default function Step1Daemon({ onConnected }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [defaultUrl]);
 
   const submit = async (override?: Partial<Connection>) => {
     setError(null);
@@ -75,7 +81,7 @@ export default function Step1Daemon({ onConnected }: Props) {
       await api.health(c);
       await api.agents(c);
       saveConnection(c);
-      onConnected(c);
+      await onConnected(c);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -111,7 +117,7 @@ export default function Step1Daemon({ onConnected }: Props) {
         <Card.Content>
           <Stack direction="column" gap="lg">
             <Stack direction="column" gap="sm">
-              <Text variant="heading-md">Run WooAgent locally</Text>
+              <Text variant="heading-md">{heading}</Text>
               <Text variant="body-sm" style={MUTED}>
                 We found an existing connection in this browser. Continue
                 with it, or connect to a different one.
@@ -175,11 +181,10 @@ export default function Step1Daemon({ onConnected }: Props) {
         <Card.Content>
           <Stack direction="column" gap="lg">
             <Stack direction="column" gap="sm">
-              <Text variant="heading-md">Run WooAgent locally</Text>
+              <Text variant="heading-md">{heading}</Text>
               <Text variant="body-sm" style={MUTED}>
-                Found WooAgent OS at <code>{mode.daemonUrl}</code>. Paste the
-                auth token printed by <code>wooagent run</code> in your
-                terminal.
+                Found WooAgent OS at {mode.daemonUrl}. Paste an auth token. To
+                create one, run wooagent auth token create in your terminal.
               </Text>
             </Stack>
 
@@ -227,11 +232,11 @@ export default function Step1Daemon({ onConnected }: Props) {
       <Card.Content>
         <Stack direction="column" gap="lg">
           <Stack direction="column" gap="sm">
-            <Text variant="heading-md">Run WooAgent locally</Text>
+            <Text variant="heading-md">{heading}</Text>
             <Text variant="body-sm" style={MUTED}>
-              WooAgent OS runs locally on your machine. Paste the URL and
-              auth token from your terminal — both are printed when you run{' '}
-              <code>wooagent run</code>.
+              WooAgent OS runs locally on your machine. Paste its URL and an
+              auth token. To create a token, run wooagent auth token create in
+              your terminal.
             </Text>
           </Stack>
 
@@ -245,7 +250,7 @@ export default function Step1Daemon({ onConnected }: Props) {
             label="WooAgent URL"
             value={daemonUrl}
             onChange={(v: string | undefined) => setDaemonUrl(v ?? '')}
-            placeholder={DEFAULT_URL}
+            placeholder={defaultUrl}
             __next40pxDefaultSize
             __nextHasNoMarginBottom
           />
