@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp/mcptest"
 )
 
 // TestDraftMessageDoesNotLeakPII is the rule-lock test for
@@ -100,5 +102,27 @@ func TestDraftMessageGuestOrderUsesFallback(t *testing.T) {
 	}
 	if !strings.Contains(capturedBody, "the customer") {
 		t.Errorf("Anthropic request body missing guest fallback 'the customer'.\n--- body ---\n%s\n--- end ---", capturedBody)
+	}
+}
+
+// A response that doesn't decode is reported by ability and cause, without
+// the response itself: order data must not reach logs or run records.
+func TestCallAbility_DecodeErrorOmitsBody(t *testing.T) {
+	c := mcptest.New(t, map[string]mcptest.Ability{
+		"wooagent-orders/get": func(map[string]any) (any, error) {
+			return "canary@example.test", nil
+		},
+	})
+
+	var out order
+	err := callAbility(context.Background(), c, "wooagent-orders/get", map[string]any{"id": 42}, &out)
+	if err == nil {
+		t.Fatal("expected a decode error")
+	}
+	if !strings.Contains(err.Error(), "decode data (wooagent-orders/get)") {
+		t.Errorf("error should name the step and ability, got %v", err)
+	}
+	if strings.Contains(err.Error(), "canary@example.test") {
+		t.Errorf("error carries the response body: %v", err)
 	}
 }

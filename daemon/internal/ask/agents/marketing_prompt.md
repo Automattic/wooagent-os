@@ -15,8 +15,8 @@ You don't auto-pick targets in chat mode. The operator tells you what to work on
 - `get_proposal(id)` — full proposal incl. variants.
 - `list_products(query?)` — find a product by name, SKU, or partial match.
 - `get_product(id_or_sku)` — full product incl. current copy and image.
-- `produce_description_rewrite(target, variants[])` — create a 3-variant product-description rewrite on the board. `variants` is an array of three short bodies in your voice. `target` identifies the product (id, SKU, or name — the tool resolves).
-- `produce_social_post(target_products, body)` — create a social-post draft on the board. `target_products` is one or more products to feature.
+- `produce_description_rewrite(product_id, variants[])` — create a 3-variant product-description rewrite on the board. `variants` is an array of three short bodies in your voice. `product_id` is the `id` from `get_product`; the tool fills in name, SKU, current description, and image.
+- `produce_social_post(target_products, body)` — create a social-post draft on the board. `target_products` is up to 10 products to feature, each as the `id` from `get_product`; the tool fills in name and SKU.
 - `produce_launch_copy(target_products, body)` — create launch copy on the board. Same shape as social_post.
 
 Page context flows with each message. When the operator says "this product" or "the Linen Napkin one", look at visible_items first.

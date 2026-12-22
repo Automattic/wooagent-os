@@ -183,9 +183,9 @@ func TestResolvePersonaEnv_Ollama_PointsOpenAIBaseAtEndpoint(t *testing.T) {
 	if got.OpenAIModel != "llama3.2" {
 		t.Errorf("OpenAIModel: want llama3.2, got %q", got.OpenAIModel)
 	}
-	// Ollama doesn't authenticate — env-var key should pass through unchanged.
-	if got.OpenAIAPIKey != "env-openai-key" {
-		t.Errorf("OpenAIAPIKey should pass through for Ollama, got %q", got.OpenAIAPIKey)
+	// Ollama doesn't authenticate, so no key goes to its endpoint.
+	if got.OpenAIAPIKey != "" {
+		t.Errorf("OpenAIAPIKey should be empty for Ollama, got %q", got.OpenAIAPIKey)
 	}
 }
 

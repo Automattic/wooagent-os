@@ -453,7 +453,7 @@ func (c *Client) doRequest(ctx context.Context, method string, params any, out a
 	}
 	var rpcResp rpcResponse
 	if err := json.Unmarshal(raw, &rpcResp); err != nil {
-		return wrapTransportError(method, fmt.Errorf("decode response: %w  body=%s", err, string(raw)))
+		return wrapTransportError(method, fmt.Errorf("decode response (%d bytes): %w", len(raw), err))
 	}
 	if rpcResp.Error != nil {
 		return c.handleEnvelopeError(method, rpcResp.Error.Message)

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -804,5 +806,22 @@ func TestFilterFabricatedVariants_AllFabricatedZeroSurvivors(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("survivors = %d, want 0", len(got))
+	}
+}
+
+func TestDraftRewriteOpenAI_NoKeySendsPlaceholder(t *testing.T) {
+	var auth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer server.Close()
+
+	env := personas.Env{OpenAIAPIBase: server.URL}
+	if _, skip, err := draftWithFallback(context.Background(), env, product{Name: "Throw"}, "skill", nil, draftOpts{}); err != nil || skip != "" {
+		t.Fatalf("draftWithFallback: skip=%q err=%v", skip, err)
+	}
+	if auth != "Bearer lm-studio" {
+		t.Errorf("Authorization: want placeholder, got %q", auth)
 	}
 }

@@ -78,7 +78,7 @@ What each shipping persona sends to the LLM:
 
 - **Marketing** — current product copy (title, description, attributes). No customer data.
 - **Pricing** — product attributes plus the agent's `web_search` queries to retailer sites. No customer data.
-- **Sales Support** — order context for one recent order: order number, status, total, line items, and the customer's **first name only**. Surname, email, and shipping/billing address are dropped at the prompt boundary and never reach the LLM provider. For zero-egress, point Sales Support at a local model.
+- **Sales Support** — order context for one recent order: order number, status, total, line items, and the customer's **first name only**. Surname, email, and shipping/billing address are dropped at the prompt boundary and never reach the LLM provider. Sales Support requires an Anthropic model today.
 
 Inventory, Reporting, Accounting, and Chief of Staff are in progress and will get their own data-handling lines when they ship.
 

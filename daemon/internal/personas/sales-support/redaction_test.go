@@ -2,32 +2,6 @@ package salessupport
 
 import "testing"
 
-func TestFirstName(t *testing.T) {
-	cases := []struct {
-		name string
-		in   order
-		want string
-	}{
-		{"standard billing name", order{BillingName: "Maria Rodriguez"}, "Maria"},
-		{"empty billing, has shipping", order{ShippingName: "Tom Lee"}, "Tom"},
-		{"guest order, no name anywhere", order{}, "the customer"},
-		{"single name, no surname", order{BillingName: "Madonna"}, "Madonna"},
-		{"hyphenated first name", order{BillingName: "Anne-Marie Smith"}, "Anne-Marie"},
-		{"multi-word given name", order{BillingName: "Maria del Carmen Rodriguez"}, "Maria"},
-		{"all-caps preserved", order{BillingName: "JOHN SMITH"}, "JOHN"},
-		{"surrounding whitespace stripped", order{BillingName: "  Bob Jones  "}, "Bob"},
-		{"whitespace-only billing falls back", order{BillingName: "   "}, "the customer"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := firstName(tc.in)
-			if got != tc.want {
-				t.Errorf("firstName(%+v) = %q; want %q", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestRedactOrderForPromptCarriesNonPIIFields(t *testing.T) {
 	o := order{
 		ID:            42,

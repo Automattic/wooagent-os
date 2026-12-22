@@ -29,6 +29,7 @@ import (
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/llm/anthropic"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/mcp"
+	"github.com/wooagent-os/wooagent-os/daemon/internal/orderctx"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/personas"
 	"github.com/wooagent-os/wooagent-os/daemon/internal/telemetry"
 )
@@ -243,7 +244,7 @@ func draftForOrder(
 			"customer_id":    o.CustomerID,
 			"customer_email": o.CustomerEmail,
 			"customer_name":  customerName,
-			"line_items":     summarizeLineItems(o.LineItems),
+			"line_items":     orderctx.SummarizeLineItems(o.LineItems),
 			"note_type":      noteType,
 			"subject_hint":   titleSubject,
 		},
@@ -278,14 +279,14 @@ func callAbilityInner(ctx context.Context, c *mcp.Client, ability string, params
 	}
 	var env abilityEnvelope
 	if err := json.Unmarshal([]byte(res.Content[0].Text), &env); err != nil {
-		return fmt.Errorf("decode envelope (%s): %w body=%s", ability, err, res.Content[0].Text)
+		return fmt.Errorf("decode envelope (%s): %w", ability, err)
 	}
 	if !env.Success {
 		return fmt.Errorf("ability %s failed: %s", ability, env.Error)
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
-			return fmt.Errorf("decode data (%s): %w body=%s", ability, err, string(env.Data))
+			return fmt.Errorf("decode data (%s): %w", ability, err)
 		}
 	}
 	return nil
@@ -339,29 +340,9 @@ func pickOrder(ctx context.Context, c *mcp.Client, skip map[int]struct{}) (int, 
 	)
 }
 
-type lineItem struct {
-	ProductID int    `json:"product_id"`
-	Name      string `json:"name"`
-	Quantity  int    `json:"quantity"`
-	Total     string `json:"total"`
-	SKU       string `json:"sku"`
-}
+type lineItem = orderctx.LineItem
 
-type order struct {
-	ID            int        `json:"id"`
-	Number        string     `json:"number"`
-	Status        string     `json:"status"`
-	Total         string     `json:"total"`
-	Currency      string     `json:"currency"`
-	CustomerID    int        `json:"customer_id"`
-	CustomerEmail string     `json:"customer_email"`
-	BillingName   string     `json:"billing_name"`
-	ShippingName  string     `json:"shipping_name"`
-	PaymentMethod string     `json:"payment_method"`
-	LineItems     []lineItem `json:"line_items"`
-	DateCreated   string     `json:"date_created"`
-	DateModified  string     `json:"date_modified"`
-}
+type order = orderctx.Order
 
 func getOrder(ctx context.Context, c *mcp.Client, id int) (order, error) {
 	var o order
@@ -373,20 +354,6 @@ func getOrder(ctx context.Context, c *mcp.Client, id int) (order, error) {
 		o.ID = id
 	}
 	return o, nil
-}
-
-func summarizeLineItems(items []lineItem) []map[string]any {
-	out := make([]map[string]any, 0, len(items))
-	for _, li := range items {
-		out = append(out, map[string]any{
-			"product_id": li.ProductID,
-			"name":       li.Name,
-			"quantity":   li.Quantity,
-			"total":      li.Total,
-			"sku":        li.SKU,
-		})
-	}
-	return out
 }
 
 // ---------------------------------------------------------------- Anthropic
