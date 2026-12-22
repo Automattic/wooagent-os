@@ -387,6 +387,138 @@ func TestGetProduct_OmitsCost(t *testing.T) {
 	}
 }
 
+// A proposal keeps the sale price below the regular price.
+func TestProduceRecommendation_RefusesPricesOutOfOrder(t *testing.T) {
+	cases := []struct {
+		name     string
+		field    string
+		sale     string
+		proposed float64
+		wantErr  string
+	}{
+		{"regular below the sale price", "regular_price", "90.00", 85, "target_field: sale_price"},
+		{"regular at the sale price", "regular_price", "90.00", 90, "target_field: sale_price"},
+		{"sale above the regular price", "sale_price", "90.00", 105, "below the regular price"},
+		{"sale at the regular price", "sale_price", "90.00", 100, "below the regular price"},
+		{"sale that rounds to the regular price", "sale_price", "90.00", 99.996, "below the regular price"},
+		{"first sale above the regular price", "sale_price", "", 110, "below the regular price"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTestDB(t)
+			ensureAgent(t, db, "pricing")
+			tool := &ProduceRecommendationTool{DB: db, MCP: pricedProduct(t, map[string]any{"sale_price": tc.sale})}
+
+			extra := fmt.Sprintf(`"target_field":%q,`, tc.field)
+			_, err := tool.Execute(context.Background(), recommendationInput(tc.proposed, extra))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
+			}
+			assertNothingWritten(t, db)
+		})
+	}
+}
+
+func TestProduceRecommendation_AcceptsPricesInOrder(t *testing.T) {
+	cases := []struct {
+		field    string
+		proposed float64
+		want     string
+	}{
+		{"sale_price", 85, "85.00"},
+		{"regular_price", 95, "95.00"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.field, func(t *testing.T) {
+			db := newTestDB(t)
+			ensureAgent(t, db, "pricing")
+			tool := &ProduceRecommendationTool{DB: db, MCP: pricedProduct(t, map[string]any{"sale_price": "90.00"})}
+
+			extra := fmt.Sprintf(`"target_field":%q,`, tc.field)
+			if _, err := tool.Execute(context.Background(), recommendationInput(tc.proposed, extra)); err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			if got := storedTarget(t, db)["regular_price"]; got != tc.want {
+				t.Errorf("value to write = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The checks apply to the price in cents, which is what gets written.
+func TestProduceRecommendation_ChecksRoundedPrice(t *testing.T) {
+	cases := []struct {
+		name     string
+		fields   map[string]any
+		proposed float64
+		wantErr  string
+	}{
+		{"no-op", map[string]any{"regular_price": "5.00"}, 5.004, "no-op"},
+		{"below cost", map[string]any{
+			"regular_price":      "14.00",
+			"cost_of_goods_sold": map[string]any{"total_value": 12.344},
+		}, 12.344, "below cost"},
+		{"rounds to zero", nil, 0.004, "proposed_price must be > 0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTestDB(t)
+			ensureAgent(t, db, "pricing")
+			tool := &ProduceRecommendationTool{DB: db, MCP: pricedProduct(t, tc.fields)}
+
+			_, err := tool.Execute(context.Background(), recommendationInput(tc.proposed, ""))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
+			}
+			assertNothingWritten(t, db)
+		})
+	}
+
+	t.Run("stored in cents", func(t *testing.T) {
+		db := newTestDB(t)
+		ensureAgent(t, db, "pricing")
+		tool := &ProduceRecommendationTool{DB: db, MCP: pricedProduct(t, nil)}
+
+		if _, err := tool.Execute(context.Background(), recommendationInput(89.996, "")); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+		target := storedTarget(t, db)
+		if target["proposed_price"] != float64(90) || target["regular_price"] != "90.00" {
+			t.Errorf("proposed_price = %v, regular_price = %v, want 90 and \"90.00\"",
+				target["proposed_price"], target["regular_price"])
+		}
+	})
+}
+
+// A sale price that isn't below the regular price isn't in effect.
+func TestProduceRecommendation_IgnoresInactiveSale(t *testing.T) {
+	cases := []struct{ name, field, sale string }{
+		{"equal, sale target", "sale_price", "100.00"},
+		{"equal, regular target", "regular_price", "100.00"},
+		{"higher, sale target", "sale_price", "120.00"},
+		{"higher, regular target", "regular_price", "120.00"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTestDB(t)
+			ensureAgent(t, db, "pricing")
+			tool := &ProduceRecommendationTool{DB: db, MCP: pricedProduct(t, map[string]any{"sale_price": tc.sale})}
+
+			extra := fmt.Sprintf(`"target_field":%q,`, tc.field)
+			if _, err := tool.Execute(context.Background(), recommendationInput(90, extra)); err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			target := storedTarget(t, db)
+			if target["previous_price"] != float64(100) {
+				t.Errorf("previous_price = %v, want the regular price", target["previous_price"])
+			}
+			if target["sale_price_observed"] != tc.sale {
+				t.Errorf("sale_price_observed = %v, want %v", target["sale_price_observed"], tc.sale)
+			}
+		})
+	}
+}
+
 // TestWebSearchToolDef asserts the server-tool spec the Pricing agent
 // advertises matches the Anthropic shape (type + name + max_uses).
 // Pinned here so a future model-version bump or accidental rename

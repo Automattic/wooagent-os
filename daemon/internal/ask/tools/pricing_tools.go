@@ -87,6 +87,8 @@ func (h *ProduceRecommendationTool) Definition() anthropic.ToolDef {
 			"don't call this tool. The name, SKU, currency and current price are " +
 			"filled in from the store. target_field chooses which price changes; " +
 			"proposed_price must differ from that price and stay within 25% of it. " +
+			"A sale price must be below the regular price, and a regular price above " +
+			"any current sale price. " +
 			"Products with variations and grouped products can't be priced here. " +
 			"`rationale` explains the recommendation in 2-4 sentences. Returns " +
 			"proposal_id; surface as [proposal #<id>] in your one-line chat receipt.",
@@ -131,9 +133,6 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	if in.ProductID <= 0 {
 		return "", errors.New("product_id is required (call get_product first to resolve)")
 	}
-	if in.ProposedPrice <= 0 {
-		return "", errors.New("proposed_price must be > 0")
-	}
 	if strings.TrimSpace(in.Rationale) == "" {
 		return "", errors.New("rationale is required")
 	}
@@ -154,6 +153,12 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	if n := distinctSources(in.Sources); n < 2 {
 		return "", fmt.Errorf("sources span only %d distinct retailer(s); need at least 2 different retailers (got %d entries)", n, len(in.Sources))
 	}
+	// Round to cents once, so every check applies to the value that gets
+	// written.
+	proposed := math.Round(in.ProposedPrice*100) / 100
+	if proposed <= 0 {
+		return "", errors.New("proposed_price must be > 0")
+	}
 	targetField := strings.TrimSpace(in.TargetField)
 	switch targetField {
 	case "":
@@ -171,18 +176,20 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	if !ok || p.Type == "variable" || p.Type == "grouped" {
 		return "", fmt.Errorf("product %d (type %q) has no price of its own, so it can't be priced from chat", p.ID, p.Type)
 	}
-	sale, onSale := usablePrice(p.SalePrice)
+	sale, hasSale := usablePrice(p.SalePrice)
+	// WooCommerce applies a sale price only when it's below the regular price.
+	onSale := hasSale && sale < regular
 	previous := regular
 	if targetField == "sale_price" && onSale {
 		previous = sale
 	}
 
-	if cost := p.CostOfGoodsSold.TotalValue; cost > 0 && in.ProposedPrice < cost {
-		return "", fmt.Errorf("proposed_price %.2f is below cost of goods %.2f", in.ProposedPrice, cost)
+	if cost := p.CostOfGoodsSold.TotalValue; cost > 0 && proposed < cost {
+		return "", fmt.Errorf("proposed_price %.2f is below cost of goods %.2f", proposed, cost)
 	}
 	// Match the cadence-mode 25% step cap — defense in depth so a runaway
 	// model can't land a wildly out-of-range proposal.
-	pct := ((in.ProposedPrice - previous) / previous) * 100.0
+	pct := ((proposed - previous) / previous) * 100.0
 	if math.IsNaN(pct) || math.IsInf(pct, 0) || math.Abs(pct) > 25.0+0.01 {
 		return "", fmt.Errorf("percent_change %.2f exceeds ±25%% step cap", pct)
 	}
@@ -190,10 +197,16 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	// that rounds to +0.0% in the title leaves the operator nothing to
 	// approve; decline in chat instead of writing it to the board.
 	if math.Abs(pct) < 0.05 {
-		return "", fmt.Errorf("proposed price %.2f equals current %.2f (rounds to +0.0%%); a no-op proposal gives the operator nothing to approve", in.ProposedPrice, previous)
+		return "", fmt.Errorf("proposed price %.2f equals current %.2f (rounds to +0.0%%); a no-op proposal gives the operator nothing to approve", proposed, previous)
+	}
+	if targetField == "sale_price" && proposed >= regular {
+		return "", fmt.Errorf("sale price %.2f must be below the regular price %.2f", proposed, regular)
+	}
+	if targetField == "regular_price" && onSale && proposed <= sale {
+		return "", fmt.Errorf("regular price %.2f must be above the current sale price %.2f; to change what the product sells for, use target_field: sale_price", proposed, sale)
 	}
 	direction := "increase"
-	if in.ProposedPrice < previous {
+	if proposed < previous {
 		direction = "decrease"
 	}
 
@@ -204,7 +217,7 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	}
 	title := fmt.Sprintf("Price change · %s · %s%.2f → %s%.2f (%+.1f%%)%s",
 		productTitleName(p), currencySymbol(currency), previous,
-		currencySymbol(currency), in.ProposedPrice, pct, saleSuffix)
+		currencySymbol(currency), proposed, pct, saleSuffix)
 	description := fmt.Sprintf(
 		"Drafted by Pricing agent (chat) for product #%d. %d benchmarked sources.",
 		in.ProductID, len(in.Sources),
@@ -235,15 +248,15 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 		"image_alt":              p.ImageAlt,
 		"currency":               currency,
 		"previous_price":         previous,
-		"proposed_price":         in.ProposedPrice,
-		"regular_price":          formatPrice(in.ProposedPrice),
+		"proposed_price":         proposed,
+		"regular_price":          formatPrice(proposed),
 		"target_field":           targetField,
 		"regular_price_observed": formatPrice(regular),
 		"percent_change":         math.Round(pct*10) / 10,
 		"direction":              direction,
 		"sources":                sources,
 	}
-	if onSale {
+	if hasSale {
 		target["sale_price_observed"] = formatPrice(sale)
 	}
 	dedup := fmt.Sprintf("product:%d", in.ProductID)
