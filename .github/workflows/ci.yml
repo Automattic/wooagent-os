@@ -21,6 +21,7 @@ jobs:
     outputs:
       go: ${{ steps.filter.outputs.go }}
       ui: ${{ steps.filter.outputs.ui }}
+      companion: ${{ steps.filter.outputs.companion }}
     steps:
       - uses: actions/checkout@v7
 
@@ -33,6 +34,10 @@ jobs:
               - '.github/workflows/ci.yml'
             ui:
               - 'ui/**'
+              - '.github/workflows/ci.yml'
+            companion:
+              - 'companion-plugin/**'
+              - 'tests/companion-plugin/**'
               - '.github/workflows/ci.yml'
 
   go:
@@ -75,3 +80,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  companion:
+    name: Companion plugin (lint + test)
+    needs: changes
+    if: ${{ needs.changes.outputs.companion == 'true' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: php -v
+      - run: find companion-plugin tests/companion-plugin -path companion-plugin/vendor -prune -o -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: for t in tests/companion-plugin/*-test.php; do php "$t" || exit 1; done

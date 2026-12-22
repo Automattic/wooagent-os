@@ -30,7 +30,7 @@ The React UI is baked into the binary. `wooagent run` prints a sign-in link that
 
 When `wooagent run` has no terminal (a background service, or output sent to a file), it prints no link. Sign in with `wooagent open`.
 
-Pin a version with `WOOAGENT_VERSION=v0.4.1`. Windows: download the `.zip` from the [Releases page](https://github.com/Automattic/wooagent-os/releases) directly or use WSL.
+Pin a version with `WOOAGENT_VERSION=v0.4.2`. Windows: download the `.zip` from the [Releases page](https://github.com/Automattic/wooagent-os/releases) directly or use WSL.
 
 ## Connecting a WooCommerce store
 

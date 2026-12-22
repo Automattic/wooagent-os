@@ -4,7 +4,7 @@ Tags: woocommerce, ai, agents, mcp, abilities
 Requires at least: 6.7
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.4.1
+Stable tag: 0.4.2
 License: Apache-2.0
 
 Registers the WooAgent OS ability surface on a WooCommerce store. Paired with the WooAgent OS daemon running on the operator's machine.
@@ -39,6 +39,11 @@ Device pairing (stub — shipping in v0.2):
 Until pairing ships, authenticate with a WordPress Application Password (Users → Profile → Application Passwords).
 
 == Changelog ==
+
+= 0.4.2 =
+* Checks permissions against the specific product, order or customer. Custom staff roles that only have edit_shop_orders can no longer read orders or customers, or add order notes, through WooAgent. Administrators and shop managers are unaffected.
+* A valid pairing code is no longer affected by the pairing rate limit.
+* Product requests with an unusable ID return a not-found error.
 
 = 0.4.1 =
 * Removes internal diagnostic REST endpoints, including the source-inspection endpoint.
