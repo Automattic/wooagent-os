@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -276,11 +275,7 @@ func newRunCmd() *cobra.Command {
 			} else {
 				fmt.Fprintln(out, "→ MCP not configured — Approve will return 503 (set WOOAGENT_MCP_URL/USER/APP_PASSWORD to enable).")
 			}
-			var opener func(string) error
-			if !noOpen && shouldAutoOpen(stdoutIsTTY(), runtime.GOOS, os.Getenv) {
-				opener = openBrowser
-			}
-			if err := startSignin(ctx, am, paths.Root, cfg.BindAddr, opener, out); err != nil {
+			if err := signinAtStartup(ctx, am, paths.Root, cfg.BindAddr, stdoutIsTTY(), noOpen, openBrowser, out); err != nil {
 				fmt.Fprintf(out, "→ sign-in link unavailable: %v (try `wooagent open`)\n", err)
 			}
 			fmt.Fprintln(out, "→ Press Ctrl+C to stop.")
@@ -289,7 +284,7 @@ func newRunCmd() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&bind, "bind", "", "address to bind (default: value of config.bind_addr or localhost:7777)")
-	c.Flags().BoolVar(&noOpen, "no-open", false, "don't open a browser; only print the sign-in link")
+	c.Flags().BoolVar(&noOpen, "no-open", false, "don't open a browser")
 	c.Flags().BoolVar(&skipScheduler, "skip-scheduler", false, "skip starting the scheduler (useful for HTTP-only debugging)")
 	c.Flags().BoolVar(&skipScheduler, "skip-personas", false, "DEPRECATED: alias for --skip-scheduler")
 	_ = c.Flags().MarkDeprecated("skip-personas", "use --skip-scheduler")

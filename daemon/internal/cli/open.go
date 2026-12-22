@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -49,7 +48,7 @@ func newOpenCmd(open func(path string) error) *cobra.Command {
 			}
 			if !daemonRunning(ctx, base) {
 				return fmt.Errorf("WooAgent isn't running at %s. Start it with `wooagent run`, or pass --bind if it uses another address.",
-					strings.TrimPrefix(base, "http://"))
+					cfg.BindAddr)
 			}
 
 			// store.Open would create a missing database, and the running

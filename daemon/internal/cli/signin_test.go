@@ -194,6 +194,52 @@ func TestStartSignin_NilOpenerOnlyPrints(t *testing.T) {
 	}
 }
 
+func TestSigninAtStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		isTTY, noOpen bool
+		wantLink      bool
+		wantOpens     int
+	}{
+		{name: "not a terminal", isTTY: false},
+		{name: "not a terminal with --no-open", isTTY: false, noOpen: true},
+		{name: "terminal with --no-open", isTTY: true, noOpen: true, wantLink: true},
+		{name: "terminal that can open a browser", isTTY: true, wantLink: true, wantOpens: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tempHome(t)
+			root := t.TempDir()
+			st := newSigninStore(t, filepath.Join(root, "t.db"))
+			opens := 0
+			var out bytes.Buffer
+
+			err := signinAtStartup(context.Background(), auth.New(st.DB), root, "localhost:7777",
+				tc.isTTY, tc.noOpen, func(string) error { opens++; return nil }, &out)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if opens != tc.wantOpens {
+				t.Errorf("opener calls = %d, want %d", opens, tc.wantOpens)
+			}
+			wantCodes := 0
+			if tc.wantLink {
+				wantCodes = 1
+				linkIn(t, out.String())
+			} else if want := "→ To sign in, run `wooagent open`.\n"; out.String() != want {
+				t.Errorf("output = %q, want %q", out.String(), want)
+			}
+			if n := signinCodeCount(t, st); n != wantCodes {
+				t.Errorf("sign-in codes = %d, want %d", n, wantCodes)
+			}
+			_, err = os.Stat(filepath.Join(root, "signin.html"))
+			if wrote := err == nil; wrote != (tc.wantOpens > 0) {
+				t.Errorf("signin.html written = %v (stat: %v)", wrote, err)
+			}
+		})
+	}
+}
+
 // tempHome points HOME at an empty directory and clears the variables that
 // decide whether a browser is opened.
 func tempHome(t *testing.T) config.Paths {
@@ -286,6 +332,25 @@ func TestOpenCmd_DaemonNotRunning(t *testing.T) {
 				t.Errorf("sign-in codes = %d, want 0", n)
 			}
 		})
+	}
+}
+
+func TestOpenCmd_NotRunningNamesTheGivenAddress(t *testing.T) {
+	paths := tempHome(t)
+	_, port, err := net.SplitHostPort(closedAddr(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := net.JoinHostPort("0.0.0.0", port)
+
+	_, err = runOpenCmd(bind, mustNotOpen(t))
+
+	want := "WooAgent isn't running at " + bind + ". Start it with `wooagent run`, or pass --bind if it uses another address."
+	if err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+	if _, statErr := os.Stat(paths.Root); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("state dir stat = %v, want not exist", statErr)
 	}
 }
 

@@ -138,3 +138,17 @@ func startSignin(ctx context.Context, am *auth.Manager, root, bindAddr string, o
 	}
 	return nil
 }
+
+// signinAtStartup is the sign-in step of `wooagent run`. Without a terminal,
+// output may be kept in a log, so no code is created and the operator is
+// pointed to `wooagent open`.
+func signinAtStartup(ctx context.Context, am *auth.Manager, root, bindAddr string, isTTY, noOpen bool, open func(path string) error, out io.Writer) error {
+	if !isTTY {
+		fmt.Fprintln(out, "→ To sign in, run `wooagent open`.")
+		return nil
+	}
+	if noOpen || !shouldAutoOpen(isTTY, runtime.GOOS, os.Getenv) {
+		open = nil
+	}
+	return startSignin(ctx, am, root, bindAddr, open, out)
+}
