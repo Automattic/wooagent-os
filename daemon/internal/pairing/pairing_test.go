@@ -3,6 +3,7 @@ package pairing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,5 +71,38 @@ func TestVerifyDevice_LargeErrorPageKeepsItsSentence(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "color:red") {
 		t.Errorf("error carries the stylesheet: %v", err)
+	}
+}
+
+func TestRequest_RefusedByStore(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte("<p>Requests to the REST API are turned off.</p>"))
+			}))
+			t.Cleanup(ts.Close)
+
+			err := NewClient().Request(context.Background(), ts.URL, "WOOA-ABCD-EFGH", "test-device")
+
+			if !errors.Is(err, ErrRequestRefused) {
+				t.Fatalf("err=%v, want ErrRequestRefused", err)
+			}
+			want := fmt.Sprintf("pair/request: %d %s: Requests to the REST API are turned off.", status, http.StatusText(status))
+			if err.Error() != want {
+				t.Errorf("text = %q, want %q", err.Error(), want)
+			}
+		})
+	}
+}
+
+func TestRequest_NetworkErrorIsNotARefusal(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	ts.Close()
+
+	err := NewClient().Request(context.Background(), ts.URL, "WOOA-ABCD-EFGH", "test-device")
+
+	if err == nil || errors.Is(err, ErrRequestRefused) {
+		t.Errorf("err=%v, want a network error", err)
 	}
 }

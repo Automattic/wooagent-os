@@ -37,6 +37,8 @@ const FAILURE_COPY: Record<string, string> = {
     "We couldn't find the Companion Plugin on this store. Install and activate it, then try again.",
   operator_rejected:
     "The pairing request was rejected in wp-admin. Try again if that wasn't intended.",
+  store_refused:
+    "Your store didn't accept the pairing request. Check that a security plugin or firewall isn't blocking the WordPress REST API, then try again.",
 };
 const FAILURE_FALLBACK_COPY = "Pairing didn't finish. Try again.";
 

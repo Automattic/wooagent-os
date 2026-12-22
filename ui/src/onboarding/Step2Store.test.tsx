@@ -76,6 +76,10 @@ describe('Step2Store — failed pairing', () => {
       'operator_rejected',
       "The pairing request was rejected in wp-admin. Try again if that wasn't intended.",
     ],
+    [
+      'store_refused',
+      "Your store didn't accept the pairing request. Check that a security plugin or firewall isn't blocking the WordPress REST API, then try again.",
+    ],
     ['something_else', "Pairing didn't finish. Try again."],
   ])('explains %s and keeps the form ready to retry', async (reason, copy) => {
     vi.spyOn(api.stores, 'create').mockResolvedValue(failedStore(reason));

@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -427,6 +430,53 @@ func TestCreateStore_RateLimited(t *testing.T) {
 	}
 	if created.FailureReason != "pairing_rate_limited" {
 		t.Errorf("failure_reason=%q, want pairing_rate_limited", created.FailureReason)
+	}
+}
+
+// A store that refuses /pair/request flips the row to failed with reason
+// 'store_refused'. The log names the error and leaves out the pairing code,
+// even when the store's reply repeats it.
+func TestCreateStore_RequestRefused(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	pair := &echoRefusal{fakePairing: &fakePairing{}}
+	_, ts := newStoresTestRig(t, pair)
+
+	created := decode[Store](t, postStore(t, ts, "https://mystore.com"))
+
+	if created.Status != "failed" || created.FailureReason != "store_refused" {
+		t.Errorf("status=%q failure_reason=%q, want failed store_refused", created.Status, created.FailureReason)
+	}
+	if got := logged.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "403 Forbidden") {
+		t.Errorf("log = %q, want a warning naming the error", got)
+	}
+	if len(pair.RequestCalls) != 1 || strings.Contains(logged.String(), pair.RequestCalls[0].Code) {
+		t.Errorf("log carries the pairing code: %q", logged.String())
+	}
+}
+
+// echoRefusal refuses every request with an error that repeats the code.
+type echoRefusal struct{ *fakePairing }
+
+func (e *echoRefusal) Request(ctx context.Context, storeURL, code, deviceName string) error {
+	_ = e.fakePairing.Request(ctx, storeURL, code, deviceName)
+	return fmt.Errorf("pair/request: 403 Forbidden: %s: %w", code, pairing.ErrRequestRefused)
+}
+
+// A request that never gets an answer leaves the row in 'pairing'.
+func TestCreateStore_RequestNetworkError(t *testing.T) {
+	pair := &fakePairing{
+		RequestErr: errors.New("pair/request: connection refused"),
+		PollResult: pairing.PollResult{Status: pairing.StatusPending},
+	}
+	_, ts := newStoresTestRig(t, pair)
+
+	created := decode[Store](t, postStore(t, ts, "https://mystore.com"))
+
+	if created.Status != "pairing" || created.FailureReason != "" {
+		t.Errorf("status=%q failure_reason=%q, want pairing", created.Status, created.FailureReason)
 	}
 }
 
