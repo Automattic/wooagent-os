@@ -84,8 +84,9 @@ func (h *ProduceRecommendationTool) Definition() anthropic.ToolDef {
 			"must contain ≥3 entries with retailer + observed price, spanning at " +
 			"least 2 different retailers (nine SKUs from one retailer is one " +
 			"source, not a benchmark); thinner grounding means decline in chat, " +
-			"don't call this tool. The name, SKU, currency and current price are " +
-			"filled in from the store. target_field chooses which price changes; " +
+			"don't call this tool. The name, SKU and current price are filled in " +
+			"from the store, and the currency from WooAgent's setting. " +
+			"target_field chooses which price changes; " +
 			"proposed_price must differ from that price and stay within 25% of it. " +
 			"A sale price must be below the regular price, and a regular price above " +
 			"any current sale price. " +
@@ -204,6 +205,9 @@ func (h *ProduceRecommendationTool) Execute(ctx context.Context, raw json.RawMes
 	}
 	if targetField == "regular_price" && onSale && proposed <= sale {
 		return "", fmt.Errorf("regular price %.2f must be above the current sale price %.2f; to change what the product sells for, use target_field: sale_price", proposed, sale)
+	}
+	if targetField == "regular_price" && hasSale && !onSale && proposed > sale {
+		return "", fmt.Errorf("regular price %.2f is above the stored sale price %.2f, so that sale price would take effect", proposed, sale)
 	}
 	direction := "increase"
 	if proposed < previous {

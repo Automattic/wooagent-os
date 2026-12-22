@@ -549,3 +549,30 @@ func TestCurrencySymbol(t *testing.T) {
 		}
 	}
 }
+
+// A stored sale price at or above the regular price isn't in effect.
+// Raising the regular price past it would switch it on.
+func TestProduceRecommendation_RegularPriceAboveStoredSale(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		db := newTestDB(t)
+		ensureAgent(t, db, "pricing")
+		tool := &ProduceRecommendationTool{DB: db, MCP: pricedProduct(t, map[string]any{"sale_price": "100.00"})}
+		_, err := tool.Execute(context.Background(), recommendationInput(110, ""))
+		if err == nil {
+			t.Fatal("expected a refusal")
+		}
+		for _, part := range []string{"110.00", "100.00", "stored sale price", "take effect"} {
+			if !strings.Contains(err.Error(), part) {
+				t.Errorf("error %q is missing %q", err, part)
+			}
+		}
+	})
+	t.Run("below it is allowed", func(t *testing.T) {
+		db := newTestDB(t)
+		ensureAgent(t, db, "pricing")
+		tool := &ProduceRecommendationTool{DB: db, MCP: pricedProduct(t, map[string]any{"sale_price": "100.00"})}
+		if _, err := tool.Execute(context.Background(), recommendationInput(95, "")); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+	})
+}
