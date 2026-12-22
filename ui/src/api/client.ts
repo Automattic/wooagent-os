@@ -4,11 +4,10 @@
 // than the daemon itself.
 //
 // When the UI is served by the daemon itself (release-binary install, single
-// process), the daemon templates a per-run session token into index.html as
-// `window.__WOOAGENT_TOKEN__`. That gets first priority — the user never sees
-// Step 1's URL+token form. When loaded from a different origin (Vite dev on
-// :5173, hosted UI later), the token isn't there and the manual form takes
-// over via the localStorage fallback.
+// process), the daemon marks index.html with `window.__WOOAGENT_EMBEDDED__`.
+// The page carries no token: the operator arrives through a one-time sign-in
+// link (see lib/signin.ts), which saves the connection here. From a different
+// origin (Vite dev on :5173, hosted UI later) the manual form is used instead.
 
 import type { PageContext } from '../lib/askAgent';
 
@@ -23,25 +22,16 @@ export interface Connection {
 
 declare global {
   interface Window {
-    __WOOAGENT_TOKEN__?: string;
+    __WOOAGENT_EMBEDDED__?: boolean;
   }
 }
 
-// True when the daemon templated a per-run session token into index.html
-// (it serves the UI itself at the daemon origin). In that mode, the
-// connection is fully determined by the daemon process — localStorage
-// can't override it and "forgetting" it via the UI is meaningless.
+// True when the daemon served this page, so the page's origin is the daemon.
 export function isEmbedded(): boolean {
-  return typeof window !== 'undefined' && !!window.__WOOAGENT_TOKEN__;
+  return typeof window !== 'undefined' && window.__WOOAGENT_EMBEDDED__ === true;
 }
 
 export function loadConnection(): Connection | null {
-  if (typeof window !== 'undefined' && window.__WOOAGENT_TOKEN__) {
-    return {
-      daemonUrl: window.location.origin,
-      token: window.__WOOAGENT_TOKEN__,
-    };
-  }
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) return null;
   try {
@@ -76,25 +66,38 @@ export class ApiError extends Error {
   }
 }
 
-// handleAuthExpired is the global 401-recovery state machine. First 401 in
-// a session clears localStorage and reloads (the daemon will inject a fresh
-// window.__WOOAGENT_TOKEN__ on serve). Second 401 sets a flag the App.tsx
-// modal-gate watches and throws an ApiError so callers stop optimistically
-// rendering data. See ui-auth-recovery-design.md.
-function handleAuthExpired(): never {
+// handleAuthExpired is the global 401-recovery state machine. See
+// ui-auth-recovery-design.md.
+//
+// When the daemon serves the UI, a reload can't produce a new token. If the
+// token that failed is the saved one, it is cleared and the page reloads. If a
+// different token has been saved since, it is kept and the page reloads to use
+// it. With nothing saved it returns, so request() reports the daemon's own
+// error (for example, for a mistyped token).
+//
+// Otherwise, the first 401 in a session clears localStorage and reloads. The
+// second sets a flag the App.tsx modal-gate watches and throws an ApiError so
+// callers stop optimistically rendering data.
+function handleAuthExpired(connection: Connection): void {
   if (typeof window === 'undefined') {
     throw new ApiError(401, 'auth_expired', 'Session expired (no window context).');
   }
-  if (sessionStorage.getItem(AUTH_RELOAD_FLAG) === '1') {
-    sessionStorage.setItem(AUTH_NOTICE_FLAG, 'persistent_401');
-    throw new ApiError(401, 'auth_expired', 'Session expired and reload did not recover.');
+  if (isEmbedded()) {
+    const saved = loadConnection();
+    if (!saved) return;
+    if (saved.token === connection.token) clearConnection();
+  } else {
+    if (sessionStorage.getItem(AUTH_RELOAD_FLAG) === '1') {
+      sessionStorage.setItem(AUTH_NOTICE_FLAG, 'persistent_401');
+      throw new ApiError(401, 'auth_expired', 'Session expired and reload did not recover.');
+    }
+    sessionStorage.setItem(AUTH_RELOAD_FLAG, '1');
+    clearConnection();
   }
-  sessionStorage.setItem(AUTH_RELOAD_FLAG, '1');
-  localStorage.removeItem(STORAGE_KEY);
   window.location.reload();
   // window.location.reload() doesn't synchronously halt the JS task; the
-  // throw is reachable before the navigation begins. Keep it explicit so
-  // the return type stays `never` and callers' control flow is correct.
+  // throw is reachable before the navigation begins, and stops callers from
+  // carrying on with a failed response.
   throw new ApiError(401, 'auth_expired', 'Reloading to recover…');
 }
 
@@ -116,7 +119,7 @@ async function request<T>(
   }
   const res = await fetch(url, { ...init, headers });
   if (res.status === 401) {
-    handleAuthExpired();
+    handleAuthExpired(connection);
   }
   if (res.ok && headers.Authorization) {
     if (typeof sessionStorage !== 'undefined') {

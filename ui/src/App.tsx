@@ -37,7 +37,12 @@ import { AskAgentProvider } from './lib/askAgent';
 // auth-recovery handler; App reads it but must not mutate it directly.
 const AUTH_NOTICE_FLAG = 'wooagent.authNoticeReason';
 
-export default function App() {
+interface AppProps {
+  /** True when this page load tried a sign-in link and it did not work. */
+  signinFailed?: boolean;
+}
+
+export default function App(_props: AppProps) {
   // Every screen renders its own header via the WPDS <Page> component
   // (heading + global search + Ask agent on a single row, via the shared
   // PageGlobalActions helper), so the standalone TopBar component has been
