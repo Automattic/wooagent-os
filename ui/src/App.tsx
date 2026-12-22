@@ -109,6 +109,31 @@ export default function App({ signinFailed = false }: AppProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Setup is complete with a paired store AND a configured model provider
+  // (brief §3 — "kanban opens only when the underlying setup is sound").
+  // Either endpoint missing or empty means onboarding isn't done.
+  const checkSetup = useCallback(async (c: Connection) => {
+    const [storesRes, providersRes] = await Promise.all([
+      api.stores.list(c).catch(() => ({ stores: [] })),
+      api.modelProviders.list(c).catch(() => ({ providers: [] })),
+    ]);
+    const paired = storesRes.stores.find((s) => s.status === 'paired') ?? null;
+    setPairedStore(paired);
+    return paired !== null && providersRes.providers.length > 0;
+  }, []);
+
+  // Step 1's connect. The connection and the gate are set together, so a
+  // set-up daemon goes to the board without passing through setup screens.
+  const connect = useCallback(
+    async (c: Connection) => {
+      const complete = await checkSetup(c);
+      setConnection(c);
+      setOnboardingComplete(complete);
+      return complete;
+    },
+    [checkSetup],
+  );
+
   useEffect(() => {
     const stored = loadConnection();
     if (!stored) {
@@ -120,26 +145,14 @@ export default function App({ signinFailed = false }: AppProps) {
       try {
         await api.health(stored);
         setConnection(stored);
-        // Probe onboarding completion: kanban opens only if there's a paired
-        // store AND a configured model provider (brief §3 — "kanban opens
-        // only when the underlying setup is sound"). Either endpoint
-        // missing or empty means onboarding isn't done.
-        const [storesRes, providersRes] = await Promise.all([
-          api.stores.list(stored).catch(() => ({ stores: [] })),
-          api.modelProviders.list(stored).catch(() => ({ providers: [] })),
-        ]);
-        const paired = storesRes.stores.find((s) => s.status === 'paired') ?? null;
-        const hasStore = paired !== null;
-        const hasProvider = providersRes.providers.length > 0;
-        setPairedStore(paired);
-        setOnboardingComplete(hasStore && hasProvider);
+        setOnboardingComplete(await checkSetup(stored));
       } catch {
         setOnboardingComplete(false);
       } finally {
         setProbed(true);
       }
     })();
-  }, []);
+  }, [checkSetup]);
 
   // Re-probe completion when the operator finishes the flow. Step 5's
   // "Open the kanban" calls onComplete() which lands here.
@@ -230,7 +243,7 @@ export default function App({ signinFailed = false }: AppProps) {
     return (
       <OnboardingRoutes
         connection={connection}
-        onConnected={setConnection}
+        onConnected={connect}
         onComplete={markOnboardingComplete}
       />
     );
@@ -604,7 +617,7 @@ interface ShellProps {
 // gets sent to /onboard for the resume-redirect to take over.
 interface OnboardingRoutesProps {
   connection: Connection | null;
-  onConnected(c: Connection): void;
+  onConnected(c: Connection): Promise<boolean>;
   onComplete(): void;
 }
 function OnboardingRoutes({

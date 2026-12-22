@@ -1,11 +1,34 @@
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
 vi.mock('./components/AskAgentDrawer', () => ({
   default: () => null,
 }));
+
+// Records every render of the store and model steps, however brief.
+const renderedSteps = vi.hoisted(() => new Set<string>());
+vi.mock('./onboarding/Step2Store', async (importOriginal) => {
+  const { default: Step } =
+    await importOriginal<typeof import('./onboarding/Step2Store')>();
+  return {
+    default: (props: Parameters<typeof Step>[0]) => {
+      renderedSteps.add('store');
+      return <Step {...props} />;
+    },
+  };
+});
+vi.mock('./onboarding/Step4Model', async (importOriginal) => {
+  const { default: Step } =
+    await importOriginal<typeof import('./onboarding/Step4Model')>();
+  return {
+    default: (props: Parameters<typeof Step>[0]) => {
+      renderedSteps.add('model');
+      return <Step {...props} />;
+    },
+  };
+});
 
 const STORAGE_KEY = 'wooagent.connection';
 const AUTH_NOTICE_FLAG = 'wooagent.authNoticeReason';
@@ -74,11 +97,11 @@ describe('App auth-expired flag detection', () => {
 
 const SIGN_IN_HEADING = { name: 'Sign in to WooAgent' };
 
-function renderApp(path = '/', signinFailed = false) {
+function renderApp(path = '/', signinFailed = false, startTransition = true) {
   render(
     <MemoryRouter
       initialEntries={[path]}
-      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+      future={{ v7_relativeSplatPath: true, v7_startTransition: startTransition }}
     >
       <App signinFailed={signinFailed} />
     </MemoryRouter>,
@@ -231,5 +254,128 @@ describe('App sign-in screen', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:7777/v1/health');
     expect(screen.getByText('Connect store')).toBeInTheDocument();
     expect(screen.queryByRole('heading', SIGN_IN_HEADING)).not.toBeInTheDocument();
+  });
+});
+
+const STORE_STEP =
+  'Install the companion plugin and add your store url to get started.';
+
+// A daemon that accepts any token, with as much set up as asked for. Pass
+// storesGate to hold back the stores response.
+function stubDaemon({
+  paired = true,
+  provider = true,
+  storesGate = Promise.resolve(),
+} = {}) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/v1/stores') {
+        await storesGate;
+        return jsonResponse({
+          stores: paired
+            ? [{ id: 'store-1', url: 'https://store.test', status: 'paired' }]
+            : [],
+        });
+      }
+      if (path === '/v1/model-providers') {
+        return jsonResponse({
+          providers: provider ? [{ id: 'provider-1' }] : [],
+        });
+      }
+      return jsonResponse({ issues: [], batches: [] });
+    }),
+  );
+}
+
+async function connectWithToken() {
+  fireEvent.change(await screen.findByLabelText('Auth token'), {
+    target: { value: 'wo_pat_good' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+}
+
+describe('App after connecting with a token', () => {
+  beforeEach(() => renderedSteps.clear());
+
+  // These follow redirects between steps, so the router updates the way it
+  // does in main.tsx, outside a transition.
+  const renderAsMain = (path = '/') => renderApp(path, false, false);
+
+  it('opens the board when setup is already done', async () => {
+    window.__WOOAGENT_EMBEDDED__ = true;
+    stubDaemon();
+
+    renderAsMain('/needs-review');
+    await chooseToken();
+    await connectWithToken();
+
+    expect(
+      await screen.findByRole('button', { name: 'Open menu' }),
+    ).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      daemonUrl: window.location.origin,
+      token: 'wo_pat_good',
+    });
+    expect([...renderedSteps]).toEqual([]);
+  });
+
+  it.each([
+    ['no model provider is set', { provider: false }],
+    ['no store is paired', { paired: false }],
+  ])('continues setup when %s', async (_name, setup) => {
+    window.__WOOAGENT_EMBEDDED__ = true;
+    stubDaemon(setup);
+
+    renderAsMain();
+    await chooseToken();
+    await connectWithToken();
+
+    expect(await screen.findByText(STORE_STEP)).toBeInTheDocument();
+    expect(renderedSteps.has('store')).toBe(true);
+    expect(
+      screen.queryByRole('button', { name: 'Open menu' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('opens the board outside the embedded UI too', async () => {
+    stubDaemon();
+
+    renderAsMain();
+    await connectWithToken();
+
+    expect(
+      await screen.findByRole('button', { name: 'Open menu' }),
+    ).toBeInTheDocument();
+    expect([...renderedSteps]).toEqual([]);
+  });
+
+  it('stays on Connecting until the setup check finishes', async () => {
+    window.__WOOAGENT_EMBEDDED__ = true;
+    let release = () => {};
+    stubDaemon({
+      storesGate: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    });
+
+    renderAsMain();
+    await chooseToken();
+    await connectWithToken();
+    await waitFor(() => {
+      expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+    });
+    // Let anything that doesn't depend on the stores response happen.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(screen.getByRole('button', { name: 'Connecting…' })).toBeDisabled();
+    expect([...renderedSteps]).toEqual([]);
+
+    release();
+    expect(
+      await screen.findByRole('button', { name: 'Open menu' }),
+    ).toBeInTheDocument();
+    expect([...renderedSteps]).toEqual([]);
   });
 });

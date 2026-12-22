@@ -10,7 +10,7 @@ import {
 } from '../api/client';
 
 interface Props {
-  onConnected(connection: Connection): void;
+  onConnected(connection: Connection): Promise<void>;
 }
 
 type Mode =
@@ -78,7 +78,7 @@ export default function Step1Daemon({ onConnected }: Props) {
       await api.health(c);
       await api.agents(c);
       saveConnection(c);
-      onConnected(c);
+      await onConnected(c);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

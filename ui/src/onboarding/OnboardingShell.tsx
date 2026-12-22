@@ -28,7 +28,8 @@ import wordmarkUrl from '../assets/wooagent-wordmark.png';
 
 interface Props {
   connection: Connection | null;
-  onConnected(c: Connection): void;
+  /** Resolves to whether setup is already complete. */
+  onConnected(c: Connection): Promise<boolean>;
   onComplete(): void;
 }
 
@@ -169,9 +170,9 @@ export default function OnboardingShell({
                 <Navigate to={resumePath} replace />
               ) : (
                 <Step1Daemon
-                  onConnected={(c) => {
-                    onConnected(c);
-                    nav('/onboard/store');
+                  onConnected={async (c) => {
+                    // When setup is complete the app leaves onboarding.
+                    if (!(await onConnected(c))) nav('/onboard/store');
                   }}
                 />
               )
